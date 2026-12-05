@@ -1,6 +1,6 @@
-# FBG_sim — Simulateur d'un Banc Optique à Capteurs à Réseaux de Bragg (750–900 nm)
+# FBG_sim : Simulateur d'un Banc Optique à Capteurs à Réseaux de Bragg (750–900 nm)
 
-`FBG_sim` est un simulateur physique complet et modulaire d'un banc didactique de capteurs à fibres optiques à réseaux de Bragg (FBG) fonctionnant dans le domaine proche visible / proche infrarouge (**750–900 nm**). Il combine un cœur de calcul vectorisé en Python pur (théorie des modes couplés par matrices de transfert, dispersion chromatique, thermomécanique, radiométrie d'un spectromètre CCD silicium **SR75C-G08**, démodulation et propagation d'incertitudes GUM) avec une interface interactive **Streamlit**.
+`FBG_sim` est un simulateur physique modulaire d'un banc didactique de capteurs à fibres optiques à réseaux de Bragg (FBG) fonctionnant dans le domaine proche visible / proche infrarouge (**750–900 nm**). Il combine un calcul vectorisé en Python pur (théorie des modes couplés par matrices de transfert, dispersion chromatique, thermomécanique, radiométrie d'un spectromètre CCD silicium (en particulier du **SR75C-G08** fourni), démodulation et propagation d'incertitudes GUM) avec une interface interactive **Streamlit** pour un usage plus aiser.
 
 ```text
 Source SLED fibrée ──► Coupleur 90/10 ──┬─(10 %)─► Voie moniteur (normalisation δ_P)
