@@ -166,12 +166,18 @@ def cascade_wdm(
     d_sep_m: float,
     ref_active: bool = True,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Combine en série deux FBG en régime incohérent (L_c ≈ 18 µm ≪ d_sep)."""
+    """Combine en série deux FBG en régime incohérent (L_c ≈ 18 µm ≪ d_sep).
+
+    Inclut le dénominateur d'Airy incohérent ``1 - R_réf · R_capt · L_sep²`` afin
+    de préserver rigoureusement la conservation d'énergie même lorsque les deux
+    bandes spectrales se recouvrent partiellement.
+    """
     if not ref_active:
         return r_capt, t_capt
     l_sep = 10.0 ** (-float(alpha_att_db_m) * float(d_sep_m) / 10.0)
-    t_chaine = t_ref * t_capt * l_sep
-    r_chaine = r_ref + (t_ref**2) * r_capt * (l_sep**2)
+    denom = np.maximum(1.0 - r_ref * r_capt * (l_sep**2), 1e-15)
+    t_chaine = (t_ref * t_capt * l_sep) / denom
+    r_chaine = r_ref + ((t_ref**2) * r_capt * (l_sep**2)) / denom
     return r_chaine, t_chaine
 
 

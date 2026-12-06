@@ -59,9 +59,15 @@ StatutAjustement = Literal[
     "echec",
 ]
 EchelleSpectre = Literal[
+    "Puissance optique (mW)",
     "Coups CCD (ADU)",
     "Puissance normalisée",
     "DSP (dBm/nm)",
+]
+ModeleSpectrometre = Literal[
+    "JINSP SR75C-G08",
+    "HR compact 750–900 nm (2048 px)",
+    "Haute résolution 800–880 nm (4096 px)",
 ]
 
 
@@ -289,7 +295,7 @@ class ConfigThermique:
 
 @dataclass(frozen=True)
 class ConfigSpectrometre:
-    """Paramètres physiques du spectromètre CCD silicium SR75C-G08."""
+    """Paramètres physiques du spectromètre CCD silicium (SR75C-G08 par défaut)."""
 
     fwhm_inst_nm: float = 0.25
     t_int_ms: float = 10.0
@@ -299,6 +305,7 @@ class ConfigSpectrometre:
     sigma_rep_nm: float = 0.0
     lambda_centre_nm: float = 845.0
     span_nm: float = 30.0
+    modele: ModeleSpectrometre = "JINSP SR75C-G08"
 
     def vers_dict(self) -> dict[str, Any]:
         """Sérialise la configuration en dictionnaire."""
@@ -307,7 +314,11 @@ class ConfigSpectrometre:
     @classmethod
     def depuis_dict(cls, donnees: Mapping[str, Any]) -> ConfigSpectrometre:
         """Reconstruit une instance ``ConfigSpectrometre`` depuis un dictionnaire."""
-        return cls(**dict(donnees))
+        copie = dict(donnees)
+        if copie.get("modele") == "JINSP SR75C-G08 (Certifié)":
+            copie["modele"] = "JINSP SR75C-G08"
+        copie.setdefault("modele", "JINSP SR75C-G08")
+        return cls(**copie)
 
 
 @dataclass(frozen=True)
@@ -511,6 +522,8 @@ class ResultatBanc:
     fwhm_opt_nm: float
     r_max_fbg: float
     ecart_energie_tmm: float
+    fwhm_opt_avant_nm: float = float("nan")
+    r_max_fbg_avant: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -614,20 +627,20 @@ def valider_config(config: ConfigBanc) -> tuple[ConfigBanc, list[str]]:
     meca = replace(
         config.mecanique,
         eta_collage=_borner(config.mecanique.eta_collage, 0.50, 1.00, "Efficacité de collage", alertes),
-        eps_direct_ue=_borner(config.mecanique.eps_direct_ue, 0.0, 100_000.0, "Déformation directe (µε)", alertes),
+        eps_direct_ue=_borner(config.mecanique.eps_direct_ue, -100_000.0, 100_000.0, "Déformation directe (µε)", alertes),
         l0_mm=_borner(config.mecanique.l0_mm, 5.0, 1000.0, "Longueur pincée L₀ (mm)", alertes),
         pas_vis_mm=_borner(config.mecanique.pas_vis_mm, 0.05, 5.0, "Pas de vis (mm/tour)", alertes),
-        delta_l_mm=_borner(config.mecanique.delta_l_mm, 0.0, 2.0, "Déplacement vis ΔL (mm)", alertes),
+        delta_l_mm=_borner(config.mecanique.delta_l_mm, -2.0, 2.0, "Déplacement vis ΔL (mm)", alertes),
         e_bar_gpa=_borner(config.mecanique.e_bar_gpa, 0.5, 400.0, "Module E barreau (GPa)", alertes),
         nu_bar=_borner(config.mecanique.nu_bar, 0.10, 0.49, "Coefficient de Poisson barreau", alertes),
         b_mm=_borner(config.mecanique.b_mm, 2.0, 200.0, "Largeur barreau b (mm)", alertes),
         h_mm=_borner(config.mecanique.h_mm, 0.5, 50.0, "Hauteur barreau h (mm)", alertes),
         a_mm=_borner(config.mecanique.a_mm, 5.0, 500.0, "Porte-à-faux a (mm)", alertes),
-        masse_kg=_borner(config.mecanique.masse_kg, 0.0, 5.0, "Masse appliquée (kg)", alertes),
+        masse_kg=_borner(config.mecanique.masse_kg, -5.0, 5.0, "Masse appliquée (kg)", alertes),
         l_cant_mm=_borner(config.mecanique.l_cant_mm, 20.0, 1000.0, "Longueur cantilever L (mm)", alertes),
         h_cant_mm=_borner(config.mecanique.h_cant_mm, 0.2, 30.0, "Épaisseur cantilever h (mm)", alertes),
         x0_mm=_borner(config.mecanique.x0_mm, 0.0, 900.0, "Position FBG x₀ (mm)", alertes),
-        fleche_mm=_borner(config.mecanique.fleche_mm, 0.0, 30.0, "Flèche cantilever δ (mm)", alertes),
+        fleche_mm=_borner(config.mecanique.fleche_mm, -30.0, 30.0, "Flèche cantilever δ (mm)", alertes),
     )
 
     therm = replace(

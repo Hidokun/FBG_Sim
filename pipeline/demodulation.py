@@ -15,6 +15,8 @@ en conservant les corrélations sur les longueurs d'onde de référence ``avant`
 from __future__ import annotations
 
 import math
+import re
+from dataclasses import replace
 from typing import Optional
 
 import numpy as np
@@ -22,6 +24,7 @@ from numpy.typing import NDArray
 from scipy.optimize import curve_fit
 from uncertainties import ufloat
 
+from core.materials import constantes
 from core.spectrometer import (
     BRUIT_LECTURE_ADU,
     GAIN_CONVERSION_ADU_PAR_E,
@@ -358,17 +361,36 @@ def _signal_detection_et_seuil(
     t_norm_pixels: Optional[NDArray[np.float64]],
     mode: ModeInterrogation,
     t_int_ms: float,
+    moniteur: Optional[ResultatSpectrometre] = None,
 ) -> tuple[NDArray[np.float64], float, float]:
-    """Prépare le signal positif de détection, son bruit théorique et le seuil."""
+    """Prépare le signal de détection, son bruit théorique et le seuil."""
     if mode == "Transmission" and t_norm_pixels is not None:
         y = 1.0 - t_norm_pixels
-        # Un creux FBG significatif fait au moins 5 % de profondeur au-dessus du bruit
+        fond_obsc = courant_obscurite_moyen_adu(t_int_ms)
+        sigma_dark = 40.0 * math.sqrt(max(t_int_ms, 0.1))
+        fen = spectre.masque_fenetre
+        s_trans_net = np.maximum(spectre.adu[fen] - fond_obsc, 0.0)
+        s_cont = float(np.percentile(s_trans_net, 90)) if s_trans_net.size > 0 else 0.0
+
         sigma_bruit = 0.02
-        seuil_prom = 0.05
+        if moniteur is not None and s_cont > 100.0:
+            s_mon_net = np.maximum(moniteur.adu[fen] - fond_obsc, 0.0)
+            s_mon_cont = float(np.percentile(s_mon_net, 90)) if s_mon_net.size > 0 else 0.0
+            if s_mon_cont > 50.0:
+                sig_tr = math.sqrt(
+                    BRUIT_LECTURE_ADU**2 + sigma_dark**2 + s_cont * GAIN_CONVERSION_ADU_PAR_E
+                )
+                sig_mo = math.sqrt(
+                    BRUIT_LECTURE_ADU**2 + sigma_dark**2 + s_mon_cont * GAIN_CONVERSION_ADU_PAR_E
+                )
+                sigma_bruit = math.sqrt((sig_tr / s_cont) ** 2 + (sig_mo / s_mon_cont) ** 2)
+
+        seuil_prom = max(4.0 * sigma_bruit, 0.05)
         return y, sigma_bruit, seuil_prom
 
     fond_obsc = courant_obscurite_moyen_adu(t_int_ms)
-    y = np.maximum(spectre.adu - fond_obsc, 0.0)
+    # Ne pas tronquer sous zéro pour conserver un bruit de fond centré sans biais positif
+    y = spectre.adu - fond_obsc
     sigma_dark = 40.0 * math.sqrt(max(t_int_ms, 0.1))
     sigma_bruit = math.sqrt(BRUIT_LECTURE_ADU**2 + sigma_dark**2)
     seuil_prom = max(4.0 * sigma_bruit, 25.0)
@@ -427,6 +449,8 @@ def demoduler(
     t_norm_avant: Optional[NDArray[np.float64]] = None,
     t_norm_apres: Optional[NDArray[np.float64]] = None,
     eps_vraie_ue: float = 0.0,
+    moniteur_avant: Optional[ResultatSpectrometre] = None,
+    moniteur_apres: Optional[ResultatSpectrometre] = None,
 ) -> ResultatDemodulation:
     """Démodule les spectres avant/après et propage les incertitudes GUM (``UFloat``)."""
     alertes: list[str] = []
@@ -439,35 +463,37 @@ def demoduler(
     )
 
     y_av, sigma_bruit_av, seuil_av = _signal_detection_et_seuil(
-        spectre_avant, t_norm_avant, mode, t_int_ms
+        spectre_avant, t_norm_avant, mode, t_int_ms, moniteur=moniteur_avant
     )
     y_ap, sigma_bruit_ap, seuil_ap = _signal_detection_et_seuil(
-        spectre_apres, t_norm_apres, mode, t_int_ms
+        spectre_apres, t_norm_apres, mode, t_int_ms, moniteur=moniteur_apres
     )
 
-    lam_pix = spectre_apres.lambda_pixels_nm
-    pas_loc = spectre_apres.pas_local_nm
+    lam_pix_av = spectre_avant.lambda_pixels_nm
+    pas_loc_av = spectre_avant.pas_local_nm
+    lam_pix_ap = spectre_apres.lambda_pixels_nm
+    pas_loc_ap = spectre_apres.pas_local_nm
     fen_av = spectre_avant.masque_fenetre
     fen_ap = spectre_apres.masque_fenetre
 
-    b_ref_av, b_capt_av = _bornes_fenetres_wdm(lam_pix, fen_av, config, etat_apres=False)
-    b_ref_ap, b_capt_ap = _bornes_fenetres_wdm(lam_pix, fen_ap, config, etat_apres=True)
+    b_ref_av, b_capt_av = _bornes_fenetres_wdm(lam_pix_av, fen_av, config, etat_apres=False)
+    b_ref_ap, b_capt_ap = _bornes_fenetres_wdm(lam_pix_ap, fen_ap, config, etat_apres=True)
 
     pic_capt0 = detecter_pic(
-        lam_pix, y_av, pas_loc, b_capt_av, methode, fwhm_inst, seuil_av
+        lam_pix_av, y_av, pas_loc_av, b_capt_av, methode, fwhm_inst, seuil_av
     )
     pic_capt1 = detecter_pic(
-        lam_pix, y_ap, pas_loc, b_capt_ap, methode, fwhm_inst, seuil_ap
+        lam_pix_ap, y_ap, pas_loc_ap, b_capt_ap, methode, fwhm_inst, seuil_ap
     )
 
     pic_ref0: Optional[MesurePic] = None
     pic_ref1: Optional[MesurePic] = None
     if config.thermique.ref_temp_active and b_ref_av is not None and b_ref_ap is not None:
         pic_ref0 = detecter_pic(
-            lam_pix, y_av, pas_loc, b_ref_av, methode, fwhm_inst, seuil_av
+            lam_pix_av, y_av, pas_loc_av, b_ref_av, methode, fwhm_inst, seuil_av
         )
         pic_ref1 = detecter_pic(
-            lam_pix, y_ap, pas_loc, b_ref_ap, methode, fwhm_inst, seuil_ap
+            lam_pix_ap, y_ap, pas_loc_ap, b_ref_ap, methode, fwhm_inst, seuil_ap
         )
 
     # Vérification de recouvrement spectral WDM
@@ -498,24 +524,31 @@ def demoduler(
             f"Échec de détection du pic de référence température ({methode}) : compensation impossible."
         )
 
-    # Construction des grandeurs GUM (ufloat) en préservant les corrélations
-    def _en_ufloat(pic: MesurePic) -> object:
+    # Construction des grandeurs GUM (ufloat) :
+    # - corrélations conservées sur l'état initial 'avant'
+    # - gigue connecteur partagée en mode commun entre capteur et référence lors d'une même acquisition
+    gigue_av_u = ufloat(0.0, sigma_rep, tag="gigue_av") if sigma_rep > 0.0 else 0.0
+    gigue_ap_u = ufloat(0.0, sigma_rep, tag="gigue_ap") if sigma_rep > 0.0 else 0.0
+
+    def _en_ufloat(pic: MesurePic, gigue_commune: object) -> object:
         if not np.isfinite(pic.lambda_nm):
             return ufloat(float("nan"), float("nan"))
         u_meth = pic.stderr_nm if np.isfinite(pic.stderr_nm) else 0.0
-        u_tot = math.sqrt(u_meth**2 + sigma_rep**2)
-        return ufloat(pic.lambda_nm, u_tot)
+        return ufloat(pic.lambda_nm, u_meth) + gigue_commune  # type: ignore[operator]
 
-    lam_capt0_u = _en_ufloat(pic_capt0)
-    lam_capt1_u = _en_ufloat(pic_capt1)
+    lam_capt0_u = _en_ufloat(pic_capt0, gigue_av_u)
+    lam_capt1_u = _en_ufloat(pic_capt1, gigue_ap_u)
 
     s_eps_nm_par_ue = ufloat(
         consts.s_eps_pm_ue * 1e-3,
         abs(consts.s_eps_pm_ue * 1e-3) * config.demod.incert_rel_keps,
     )
+    # Sensibilité thermique S_T évaluée à la longueur d'onde du FBG de référence
+    ratio_ref_capt = config.fbg_reference.lambda_b0_nm / max(config.fbg_capteur.lambda_b0_nm, 1.0)
+    s_t_ref_nom = (consts.s_t_pm_k * 1e-3) * ratio_ref_capt
     s_t_nm_par_k = ufloat(
-        consts.s_t_pm_k * 1e-3,
-        abs(consts.s_t_pm_k * 1e-3) * config.demod.incert_rel_kt,
+        s_t_ref_nom,
+        abs(s_t_ref_nom) * config.demod.incert_rel_kt,
     )
 
     if np.isfinite(pic_capt0.lambda_nm) and np.isfinite(pic_capt1.lambda_nm):
@@ -523,6 +556,7 @@ def demoduler(
         eps_brute_u = dl_capt_u / s_eps_nm_par_ue
         delta_lambda_pm = (pic_capt1.lambda_nm - pic_capt0.lambda_nm) * 1e3
     else:
+        dl_capt_u = None
         eps_brute_u = ufloat(float("nan"), float("nan"))
         delta_lambda_pm = float("nan")
 
@@ -530,37 +564,46 @@ def demoduler(
     lam_ref1_u: Optional[object] = None
     delta_t_mes_u: Optional[object] = None
     eps_comp_u: Optional[object] = None
+    num_comp_u: Optional[object] = None
 
     if pic_ref0 is not None and pic_ref1 is not None:
-        lam_ref0_u = _en_ufloat(pic_ref0)
-        lam_ref1_u = _en_ufloat(pic_ref1)
+        lam_ref0_u = _en_ufloat(pic_ref0, gigue_av_u)
+        lam_ref1_u = _en_ufloat(pic_ref1, gigue_ap_u)
         if np.isfinite(pic_ref0.lambda_nm) and np.isfinite(pic_ref1.lambda_nm):
             dl_ref_u = lam_ref1_u - lam_ref0_u  # type: ignore[operator]
             delta_t_mes_u = dl_ref_u / s_t_nm_par_k
             if np.isfinite(pic_capt0.lambda_nm) and np.isfinite(pic_capt1.lambda_nm):
                 ratio_lb = config.fbg_capteur.lambda_b0_nm / max(config.fbg_reference.lambda_b0_nm, 1.0)
-                eps_comp_u = ((lam_capt1_u - lam_capt0_u) - ratio_lb * dl_ref_u) / s_eps_nm_par_ue  # type: ignore[operator]
+                num_comp_u = (lam_capt1_u - lam_capt0_u) - ratio_lb * dl_ref_u  # type: ignore[operator]
+                eps_comp_u = num_comp_u / s_eps_nm_par_ue
             else:
                 eps_comp_u = ufloat(float("nan"), float("nan"))
         else:
             delta_t_mes_u = ufloat(float("nan"), float("nan"))
             eps_comp_u = ufloat(float("nan"), float("nan"))
 
-    # SNR théorique (valide même lorsque bruit_actif=False) et déformation minimale détectable
+    # SNR optique cohérent (10 log10 en puissance optique) et déformation minimale détectable
     amp_ap = pic_capt1.amplitude
     if mode == "Transmission" and t_norm_apres is not None:
-        snr_db = 20.0 * math.log10(max(amp_ap, 1e-6) / sigma_bruit_ap) if np.isfinite(amp_ap) else float("nan")
+        snr_db = (
+            10.0 * math.log10(max(amp_ap, 1e-6) / max(sigma_bruit_ap, 1e-6))
+            if np.isfinite(amp_ap) and amp_ap > 0
+            else float("nan")
+        )
     else:
         sigma_shot = math.sqrt(max(amp_ap, 0.0) * GAIN_CONVERSION_ADU_PAR_E)
         sigma_tot = math.sqrt(sigma_bruit_ap**2 + sigma_shot**2)
-        snr_db = 10.0 * math.log10(max(amp_ap, 1e-6) / max(sigma_tot, 1e-6)) if np.isfinite(amp_ap) and amp_ap > 0 else float("nan")
+        snr_db = (
+            10.0 * math.log10(max(amp_ap, 1e-6) / max(sigma_tot, 1e-6))
+            if np.isfinite(amp_ap) and amp_ap > 0
+            else float("nan")
+        )
 
-    u_lam_1 = float(lam_capt1_u.std_dev) if np.isfinite(pic_capt1.lambda_nm) else float("nan")  # type: ignore[attr-defined]
-    eps_min_ue = (
-        (math.sqrt(2.0) * u_lam_1) / max(consts.s_eps_pm_ue * 1e-3, 1e-12)
-        if np.isfinite(u_lam_1)
-        else float("nan")
-    )
+    num_ref = num_comp_u if num_comp_u is not None else dl_capt_u
+    if num_ref is not None and np.isfinite(float(num_ref.std_dev)):  # type: ignore[attr-defined]
+        eps_min_ue = float(num_ref.std_dev) / max(consts.s_eps_pm_ue * 1e-3, 1e-12)  # type: ignore[attr-defined]
+    else:
+        eps_min_ue = float("nan")
 
     statut_global = pic_capt1.statut_ajustement
     if pic_ref1 is not None:
@@ -594,3 +637,204 @@ def demoduler(
         erreur_rel_pct=erreur_rel,
         alertes=alertes,
     )
+
+
+# ---------------------------------------------------------------------------
+# Importation et démodulation de spectres expérimentaux (CSV / TXT / TSV)
+# ---------------------------------------------------------------------------
+
+
+def _normaliser_nombre_csv(jeton: str) -> float:
+    """Convertit une chaîne numérique (point ou virgule décimale) en flottant."""
+    nettoye = jeton.strip().strip('"').strip("'").replace(" ", "")
+    if "," in nettoye and "." not in nettoye:
+        nettoye = nettoye.replace(",", ".")
+    return float(nettoye)
+
+
+def charger_spectre_experimental(
+    contenu: bytes | str,
+    lambda_centre_nm: float = 845.0,
+    span_nm: float = 154.0,
+) -> ResultatSpectrometre:
+    """Parse un fichier spectre expérimental (CSV/TXT/TSV à 2 colonnes λ, intensité).
+
+    Accepte les séparateurs ``;``, ``\\t``, ``,`` ou espaces ainsi que la virgule
+    décimale française, ignore les en-têtes textuels et retourne un objet
+    ``ResultatSpectrometre`` directement exploitable par la démodulation.
+    """
+    if isinstance(contenu, bytes):
+        try:
+            texte = contenu.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            texte = contenu.decode("latin-1")
+    else:
+        texte = contenu
+
+    paires: list[tuple[float, float]] = []
+    for ligne in texte.splitlines():
+        s = ligne.strip()
+        if not s or s.startswith("#"):
+            continue
+        if ";" in s:
+            morceaux = [m for m in s.split(";") if m.strip()]
+        elif "\t" in s:
+            morceaux = [m for m in s.split("\t") if m.strip()]
+        elif "," in s:
+            morceaux = [m for m in s.split(",") if m.strip()]
+            # Gère le cas où la virgule sert de séparateur décimal sur 2 colonnes séparées par espaces
+            if len(morceaux) == 2 and re.search(r"\d,\d+\s+\d", s):
+                morceaux = s.split()
+        else:
+            morceaux = s.split()
+
+        if len(morceaux) < 2:
+            continue
+        try:
+            lam = _normaliser_nombre_csv(morceaux[0])
+            intensite = _normaliser_nombre_csv(morceaux[1])
+        except ValueError:
+            continue
+        if math.isfinite(lam) and math.isfinite(intensite):
+            paires.append((lam, intensite))
+
+    if len(paires) < 10:
+        raise ValueError(
+            "Le fichier spectre doit contenir au moins 10 lignes numériques valides "
+            "(colonnes : longueur d'onde en nm, intensité)."
+        )
+
+    donnees = np.array(paires, dtype=np.float64)
+    ordre = np.argsort(donnees[:, 0])
+    lam_brut = donnees[ordre, 0]
+    adu_brut = donnees[ordre, 1]
+
+    lam_uniq, idx_uniq = np.unique(lam_brut, return_index=True)
+    adu_uniq = adu_brut[idx_uniq]
+    if lam_uniq.size < 10 or float(np.ptp(lam_uniq)) <= 0.0:
+        raise ValueError("Grille de longueurs d'onde insuffisante ou dégénérée.")
+
+    pas_loc = np.gradient(lam_uniq)
+    demi_span = 0.5 * float(span_nm)
+    masque_fen = (lam_uniq >= (lambda_centre_nm - demi_span)) & (
+        lam_uniq <= (lambda_centre_nm + demi_span)
+    )
+    if int(np.sum(masque_fen)) < 5:
+        masque_fen = np.ones(lam_uniq.size, dtype=bool)
+
+    return ResultatSpectrometre(
+        lambda_pixels_nm=lam_uniq,
+        adu=adu_uniq,
+        saturation_detectee=bool(np.any(adu_uniq[masque_fen] >= SATURATION_ADU)),
+        pas_local_nm=pas_loc,
+        puissance_pixel_w=np.zeros_like(adu_uniq),
+        masque_fenetre=masque_fen,
+    )
+
+
+def generer_csv_exemple_experimental(config: Optional[ConfigBanc] = None) -> tuple[bytes, bytes]:
+    """Génère deux fichiers CSV exemples réalistes (Avant et Après contrainte)."""
+    from pipeline.bench import executer_banc
+
+    cfg = config if config is not None else ConfigBanc()
+    res = executer_banc(cfg)
+    lignes_av = ["Longueur_onde_nm;Intensite_ADU"]
+    lignes_ap = ["Longueur_onde_nm;Intensite_ADU"]
+    for lam, y_av, y_ap in zip(
+        res.avant.mesure.lambda_pixels_nm,
+        res.avant.mesure.adu,
+        res.apres.mesure.adu,
+    ):
+        lignes_av.append(f"{lam:.6f};{y_av:.1f}")
+        lignes_ap.append(f"{lam:.6f};{y_ap:.1f}")
+    return (
+        "\n".join(lignes_av).encode("utf-8-sig"),
+        "\n".join(lignes_ap).encode("utf-8-sig"),
+    )
+
+
+def demoduler_spectres_experimentaux(
+    spectre_apres: ResultatSpectrometre,
+    config: ConfigBanc,
+    spectre_avant: Optional[ResultatSpectrometre] = None,
+) -> dict[str, ResultatDemodulation]:
+    """Exécute les 4 algorithmes de démodulation sur un spectre expérimental importé."""
+    consts = constantes(config.materiau, lambda_b0_nm=config.fbg_capteur.lambda_b0_nm)
+    mode = config.optique.mode
+
+    def _preparer_transmission(spec: ResultatSpectrometre) -> Optional[NDArray[np.float64]]:
+        if mode != "Transmission":
+            return None
+        fen = spec.masque_fenetre
+        vals = spec.adu[fen] if np.any(fen) else spec.adu
+        cont = float(np.percentile(vals, 95)) if vals.size > 0 else 1.0
+        cont = max(cont, 1e-12)
+        return np.clip(spec.adu / cont, 0.0, 2.5)
+
+    def _mettre_echelle_si_normalise(spec: ResultatSpectrometre) -> tuple[ResultatSpectrometre, bool]:
+        if mode == "Réflexion" and float(np.max(spec.adu)) <= 5.0:
+            return replace(spec, adu=spec.adu * 30_000.0 + courant_obscurite_moyen_adu(config.spectrometre.t_int_ms)), True
+        return spec, False
+
+    spec_ap_eff, norm_ap = _mettre_echelle_si_normalise(spectre_apres)
+
+    if spectre_avant is None:
+        # Référence synthétique à ε=0, ΔT=0 si l'utilisateur ne fournit que le spectre contraint
+        from core.fbg import cascade_wdm, reponse_tmm
+        from core.materials import indice_effectif
+        from core.source import spectre_sled
+        from core.spectrometer import acquerir
+        from core.types import grille_spectrale
+
+        lam_grid = grille_spectrale(config.pas_nm)
+        n_eff = indice_effectif(config.materiau, lam_grid)
+        r_c, t_c, _ = reponse_tmm(
+            config.fbg_capteur, lam_grid, n_eff, np.zeros(1), consts.k_eps, consts.k_t_k, 0.0
+        )
+        if config.thermique.ref_temp_active:
+            r_r, t_r, _ = reponse_tmm(
+                config.fbg_reference, lam_grid, n_eff, np.zeros(1), consts.k_eps, consts.k_t_k, 0.0
+            )
+        else:
+            r_r = np.zeros_like(lam_grid)
+            t_r = np.ones_like(lam_grid)
+        r_ch, t_ch = cascade_wdm(
+            r_r, t_r, r_c, t_c, consts.att_db_m, config.optique.d_sep_m, config.thermique.ref_temp_active
+        )
+        sig = spectre_sled(config.sled, lam_grid, n_coeur=consts.n_eff_850, appliquer_derive=False)
+        sig_etat = sig.multiplier(r_ch if mode == "Réflexion" else t_ch)
+        cfg_spec = replace(config.spectrometre, bruit_actif=False)
+        spec_av_eff = acquerir(sig_etat, cfg_spec)
+        norm_av = False
+    else:
+        spec_av_eff, norm_av = _mettre_echelle_si_normalise(spectre_avant)
+
+    t_norm_av = _preparer_transmission(spec_av_eff)
+    t_norm_ap = _preparer_transmission(spec_ap_eff)
+
+    methodes: tuple[MethodeDemodulation, ...] = (
+        "Maximum brut",
+        "Interpolation parabolique",
+        "Centroïde pondéré",
+        "Ajustement Gaussien (lmfit)",
+    )
+    resultats: dict[str, ResultatDemodulation] = {}
+    for meth in methodes:
+        res_m = demoduler(
+            spec_ap_eff,
+            meth,
+            spectre_avant=spec_av_eff,
+            config=config,
+            consts=consts,
+            mode=mode,
+            t_norm_avant=t_norm_av,
+            t_norm_apres=t_norm_ap,
+            eps_vraie_ue=0.0,
+        )
+        if norm_ap or norm_av:
+            alertes_maj = list(res_m.alertes) + [
+                "Spectre normalisé détecté (max ≤ 5) : mise à l'échelle automatique appliquée pour la démodulation."
+            ]
+            res_m = replace(res_m, alertes=alertes_maj)
+        resultats[meth] = res_m
+    return resultats

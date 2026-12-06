@@ -298,7 +298,7 @@ def executer_banc(config: ConfigBanc) -> ResultatBanc:
     alertes.extend(verifier_alerte_thermique(cfg.thermique, consts))
 
     # État 1 : Avant contrainte (ε = 0, ΔT = 0, δ_P = 0)
-    avant_brut, _, k_cal, fwhm_opt_nm, r_max_fbg, ecart_av = _executer_etat(
+    avant_brut, _, k_cal, fwhm_opt_av, r_max_av, ecart_av = _executer_etat(
         cfg,
         consts,
         lambda_nm,
@@ -313,7 +313,7 @@ def executer_banc(config: ConfigBanc) -> ResultatBanc:
     )
 
     # État 2 : Après contrainte (ε actif, ΔT actif, dérive δ_P active)
-    apres_brut, bilan, _, _, _, ecart_ap = _executer_etat(
+    apres_brut, bilan, _, fwhm_opt_ap, r_max_ap, ecart_ap = _executer_etat(
         cfg,
         consts,
         lambda_nm,
@@ -326,6 +326,9 @@ def executer_banc(config: ConfigBanc) -> ResultatBanc:
         seed_offset_mon=102,
         construire_bilan=True,
     )
+
+    fwhm_opt_nm = fwhm_opt_ap if np.isfinite(fwhm_opt_ap) else fwhm_opt_av
+    r_max_fbg = r_max_ap if not etat_meca.fibre_rompue else r_max_av
 
     ecart_energie = max(ecart_av, ecart_ap)
     if ecart_energie > 1e-10:
@@ -359,6 +362,14 @@ def executer_banc(config: ConfigBanc) -> ResultatBanc:
                 "Saturation CCD détectée (65 535 ADU) : réduire P₀ ou le temps d'intégration t_int."
             )
 
+    if (avant.moniteur is not None and avant.moniteur.saturation_detectee) or (
+        apres.moniteur is not None and apres.moniteur.saturation_detectee
+    ):
+        alertes.append(
+            "Saturation CCD détectée sur la voie moniteur 10 % (65 535 ADU) : "
+            "la normalisation de puissance est faussée ; réduire P₀ ou le temps d'intégration t_int."
+        )
+
     # Exécution des 4 méthodes de démodulation
     mesures_par_methode: dict[str, ResultatDemodulation] = {}
     for meth in METHODES_DEMODULATION:
@@ -372,6 +383,8 @@ def executer_banc(config: ConfigBanc) -> ResultatBanc:
             t_norm_avant=t_norm_av,
             t_norm_apres=t_norm_ap,
             eps_vraie_ue=etat_meca.eps_moy_ue,
+            moniteur_avant=mon_ref_avant,
+            moniteur_apres=mon_pour_apres,
         )
 
     mesures = mesures_par_methode[cfg.demod.methode]
@@ -394,6 +407,8 @@ def executer_banc(config: ConfigBanc) -> ResultatBanc:
         fwhm_opt_nm=fwhm_opt_nm,
         r_max_fbg=r_max_fbg,
         ecart_energie_tmm=ecart_energie,
+        fwhm_opt_avant_nm=fwhm_opt_av,
+        r_max_fbg_avant=r_max_av,
     )
 
 
@@ -409,6 +424,7 @@ def balayage_etalonnage(
     nb_points: int = 12,
     val_max: Optional[float] = None,
     materiaux: tuple[Materiau, ...] = ("Silice", "PMMA"),
+    val_min: float = 0.0,
 ) -> pd.DataFrame:
     """Effectue un balayage paramétrique continu et compare les 4 algorithmes.
 
@@ -430,7 +446,10 @@ def balayage_etalonnage(
     else:
         vmax = float(val_max)
 
-    valeurs = np.linspace(0.0, vmax, nb_pts, dtype=np.float64)
+    vmin = float(val_min)
+    if vmin > vmax:
+        vmin, vmax = vmax, vmin
+    valeurs = np.linspace(vmin, vmax, nb_pts, dtype=np.float64)
 
     # Critère d'échantillonnage spectral minimal (au moins 8 points dans la FWHM optique)
     res_test = executer_banc(replace(config, pas_nm=0.005))
@@ -521,9 +540,13 @@ def balayage_etalonnage(
                     t_norm_avant=t_norm_av,
                     t_norm_apres=t_norm_ap,
                     eps_vraie_ue=etat_meca.eps_moy_ue,
+                    moniteur_avant=avant_brut.moniteur,
+                    moniteur_apres=mon_pour_ap,
                 )
                 eps_u = dem.epsilon_comp if dem.epsilon_comp is not None else dem.epsilon_brute
                 eps_mes = float(eps_u.nominal_value)  # type: ignore[attr-defined]
+                u_eps = float(eps_u.std_dev)  # type: ignore[attr-defined]
+                u_lam_pm = float(dem.lambda_capteur_nm.std_dev) * 1e3  # type: ignore[attr-defined]
                 lignes.append(
                     {
                         "Matériau": mat_nom,
@@ -532,7 +555,9 @@ def balayage_etalonnage(
                         "Algorithme": meth,
                         "ε_vraie (µε)": etat_meca.eps_moy_ue,
                         "ε_mesurée (µε)": eps_mes,
+                        "Incertitude u_ε (µε)": u_eps,
                         "Δλ_B (pm)": dem.delta_lambda_pm,
+                        "Incertitude u_λ (pm)": u_lam_pm,
                         "Erreur absolue (µε)": abs(eps_mes - etat_meca.eps_moy_ue)
                         if np.isfinite(eps_mes)
                         else float("nan"),

@@ -71,7 +71,7 @@ def calculer_etat_mecanique(
                 eps_perp_ue=0.0,
                 force_n=0.0,
                 n_tours_vis=0.0,
-                statut="Élastique (Sûr)",
+                statut="Domaine élastique",
                 marge_rupture_pct=100.0,
                 uniforme=True,
                 fibre_rompue=False,
@@ -148,7 +148,7 @@ def calculer_etat_mecanique(
 
     fibre_rompue = False
     if eps_max_ue <= consts.seuil_sur_ue:
-        statut = "Élastique (Sûr)"
+        statut = "Domaine élastique"
     elif eps_max_ue <= consts.seuil_rupture_ue:
         statut = "Alerte limite élastique / viscoélastique"
         if eps_max_ue >= consts.seuil_alerte_ue:
@@ -158,7 +158,7 @@ def calculer_etat_mecanique(
             )
         else:
             alertes.append(
-                f"Sollicitation élevée ({consts.nom}) au-delà du seuil sûr "
+                f"Sollicitation élevée ({consts.nom}) au-delà du seuil de service "
                 f"({consts.seuil_sur_ue:.0f} µε) : {eps_max_ue:.0f} µε."
             )
     else:

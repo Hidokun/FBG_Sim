@@ -3,7 +3,7 @@
 `FBG_sim` est un simulateur physique complet et modulaire d'un banc didactique de capteurs à fibres optiques à réseaux de Bragg (FBG) fonctionnant dans le domaine proche visible / proche infrarouge (**750–900 nm**). Il combine un cœur de calcul vectorisé en Python pur (théorie des modes couplés par matrices de transfert, dispersion chromatique, thermomécanique, radiométrie d'un spectromètre CCD silicium **SR75C-G08**, démodulation et propagation d'incertitudes GUM) avec une interface interactive **Streamlit**.
 
 ```text
-Source SLED fibrée ──► Coupleur 90/10 ──┬─(10 %)─► Voie moniteur (normalisation δ_P)
+Source SLED fibrée ──► Coupleur 90/10 ──┬─(10 %)─► Voie de référence (normalisation δ_P)
                                         │
                                         └─(90 %)─► Routage (Circulateur / 50-50 ou direct)
                                                          │
@@ -59,8 +59,9 @@ python -m venv .venv
 # Sous Linux / macOS :
 # source .venv/bin/activate
 
-# 3. Installer les dépendances
+# 3. Installer les dépendances (et le package en mode éditable optionnel)
 pip install -r requirements.txt
+pip install --no-deps -e .
 
 # 4. Vérifier la suite de tests physiques
 pytest -q
@@ -69,13 +70,20 @@ pytest -q
 streamlit run app.py
 ```
 
+Le projet est distribué sous licence **MIT** (voir [`LICENSE`](./LICENSE)).
+
 ### 1.2 Utilisation en script Python (*headless*)
 
-Toute la physique est découplée de Streamlit, ce qui permet de lancer des campagnes paramétriques en ligne de commande ou depuis un notebook :
+Toute la physique est découplée de Streamlit, ce qui permet de lancer des campagnes paramétriques ou d'analyser des spectres expérimentaux en ligne de commande ou depuis un notebook :
 
 ```python
 from core.types import ConfigBanc, ConfigMateriau, ConfigMecanique, ConfigThermique
 from pipeline.bench import balayage_etalonnage, executer_banc
+from pipeline.demodulation import (
+    charger_spectre_experimental,
+    demoduler_spectres_experimentaux,
+    generer_csv_exemple_experimental,
+)
 from reporting.exports import construire_exports
 
 cfg = ConfigBanc(
@@ -93,6 +101,12 @@ print(f"ε vraie     = {res.eps_vraie_ue:.2f} µε")
 print(f"ε compensée = {res.mesures.epsilon_comp} µε")
 print(f"ΔT mesurée  = {res.mesures.delta_T_mes} °C")
 
+# Démodulation d'un spectre expérimental CSV/TXT réel
+csv_av, csv_ap = generer_csv_exemple_experimental(cfg)
+spec_av = charger_spectre_experimental(csv_av)
+spec_ap = charger_spectre_experimental(csv_ap)
+res_exp = demoduler_spectres_experimentaux(spec_ap, cfg, spectre_avant=spec_av)
+
 # Génération des exports CSV, Markdown, LaTeX et figures PNG/SVG
 fichiers = construire_exports(res)
 ```
@@ -101,21 +115,21 @@ fichiers = construire_exports(res)
 
 ## 2. Guide d'utilisation de l'interface
 
-### 2.1 Barre latérale : les 6 blocs de réglage
+### 2.1 Barre latérale à divulgation progressive & Scénarios
 
-1. **Topologie du banc** : permet de basculer entre fibre en **silice** ($\text{SiO}_2$) et fibre **polymère (PMMA)** (avec choix du modèle de dispersion `Sultanova` ou `Tsuda` et réglage du module d'Young, de $dn/dT$, de l'atténuation ou de la formule photoélastique), de choisir l'interrogation en **Réflexion** (`Circulateur 3 ports` ou `Coupleur 50/50` avec terminaison adaptée ou clivée à l'air) ou en **Transmission**, d'activer la normalisation par la voie $10\,\%$ et de fixer le nombre de connecteurs/épissures.
-2. **Source SLED fibrée** : ajuste $\lambda_0$ ($780\text{–}880\,\text{nm}$), $\Delta\lambda_{\text{FWHM}}$ ($15\text{–}80\,\text{nm}$), la puissance $P_0$ ($0{,}05\text{–}25\,\text{mW}$), l'ordre super-gaussien $m$, l'ondulation Fabry-Pérot résiduelle ($0\text{–}1\,\text{dB}$), une dérive de puissance $\delta_P$ ($\pm 20\,\%$) ainsi que les pertes d'injection (Fresnel + recouvrement modal).
-3. **Réseau(x) de Bragg (FBG)** : règle $\lambda_{B0}$ du capteur ($850\,\text{nm}$ par défaut), la longueur du réseau $L_g$ ($2\text{–}30\,\text{mm}$), la modulation d'indice $\delta n_{\text{ac}}$, le confinement modal $\eta$, le profil d'apodisation (`Uniforme`, `Gaussienne`, `Cosinus surélevé`) et la longueur de fibre de liaison.
-4. **Référence Température & Environnement** : interrupteur `ON/OFF` plaçant ou retirant un FBG de référence libre de contrainte en série (à $840\,\text{nm}$ par défaut) et curseur de température ambiante $T \in [0, 70]\,^\circ\text{C}$ autour de $T_0 = 20\,^\circ\text{C}$.
-5. **Système de Contrainte Mécanique** : interrupteur `ON/OFF`, efficacité de collage $\eta_{\text{collage}} \in [0{,}50, 1{,}00]$ et sélection continue entre 4 bancs : *Déformation directe* (curseur + saisie fine), *Vis micrométrique*, *Flexion 4 points / 2 appuis* et *Poutre encastrée-libre (Cantilever)*.
-6. **Spectromètre SR75C-G08 & Démodulation** : règle la résolution instrumentale $\text{FWHM}_{\text{inst}}$, le `Span` et $\lambda_{\text{centre}}$, le temps d'intégration $t_{\text{int}}$ ($1\text{–}100\,\text{ms}$), le bruit EMVA 1288 (avec graine fixe), la gigue de répétabilité connecteur et l'algorithme de démodulation.
+La barre latérale est structurée en deux niveaux afin de rester immédiatement lisible tout en gardant **100 % des paramètres physiques éditables** :
 
-### 2.2 Les 4 onglets d'analyse
+- **Scénarios rapides & Épinglage** : chargement en un clic de 5 montages types, réinitialisation complète et bouton **📌 Épingler** pour sauvegarder n'importe quelle configuration dans le Comparateur Universel.
+- **1. Réglages essentiels** *(toujours visibles)* : matériau de la fibre (`Silice` ou `PMMA`), architecture optique (`Réflexion — Circulateur 3 ports`, `Réflexion — Coupleur 50/50`, `Transmission directe`), FBG de référence en température (`ON/OFF`), température ambiante $T$, dispositif mécanique (traction et compression $\varepsilon < 0$), temps d'exposition CCD et algorithme de lecture du pic.
+- **2. Paramètres détaillés (mode avancé)** *(5 panneaux repliables)* : réglage fin de tous les paramètres sans valeur nominale figée (`λ_B0`, $T_0$, $L_g$, $\delta n_{\text{ac}}$, $\delta n_{\text{dc}}$, $\eta$, apodisation, $d_{\text{sep}}$, ratio du coupleur d'entrée $50\text{–}99\,\%$, pertes d'insertion/isolation, puissance SLED, cavité FP, géométrie mécanique complète, préréglage du spectromètre CCD silicium et incertitudes sur $S_\varepsilon$ / $S_T$).
 
-- **Onglet 1 — Banc Optique & Spectres (Avant / Après)** : affiche le schéma synoptique Graphviz annoté en $\text{dBm}$ sur chaque liaison, le bandeau d'alertes physiques (saturation CCD, limite élastique / rupture, recouvrement spectral WDM, biais thermique non compensé, réserve multimode PMMA), 6 cartes KPI, le spectre comparatif **Avant / Après** (en `ADU`, `Puissance normalisée` ou `DSP dBm/nm`, avec superposition optionnelle du spectre optique haute résolution avant convolution) et le tableau récapitulatif complet.
-- **Onglet 2 — Comparaison Silice vs PMMA** : exécute simultanément la configuration courante sur silice et sur PMMA (référence thermique `ON` et `OFF`), superpose les spectres et synthétise les écarts de sensibilité, de contrainte $\sigma_f$, de marge avant rupture et d'erreur thermique.
-- **Onglet 3 — Étude Paramétrique & Courbe d'Étalonnage** : lance sur clic un balayage continu de $5$ à $30$ points pour la méthode mécanique active et trace l'étalonnage $\Delta\lambda_B(\varepsilon_{\text{vraie}})$, la linéarité $\varepsilon_{\text{mes}}(\varepsilon_{\text{vraie}})$ et l'erreur résiduelle comparée des 4 algorithmes de démodulation.
-- **Onglet 4 — Bilan de Puissance & Exports Rapport** : compare en barres groupées le bilan étape par étape entre **Circulateur 3 ports** et **Coupleur 50/50**, et propose le téléchargement immédiat des CSV, tableaux Markdown/LaTeX et figures haute résolution (`PNG 300 DPI` et `SVG`).
+### 2.2 Les 5 onglets et le référentiel unifié de 35 paramètres
+
+- **Onglet 1 — `1. Banc & Résultats`** : affiche 6 cartes KPI bordées en grille $2\times 3$ (dont la puissance optique linéaire reçue en `mW`, le niveau en `ADU` et le RSB), le spectre **Avant / Après** (en `Puissance optique (mW)`, `Coups CCD (ADU)`, `Puissance normalisée` ou `DSP (dBm/nm)`, avec option réponse optique pure et courbe différence `Après − Avant`), le schéma synoptique Graphviz paramétré (`mW` et `dBm`) et le **tableau unifié de 35 paramètres atomiques** (1 grandeur par ligne, filtrable par famille).
+- **Onglet 2 — `2. Comparateur Universel`** : compare côte à côte sur les **mêmes 35 paramètres unifiés** soit les configurations/mesures réelles épinglées, soit Silice vs PMMA (référence T active/inactive), soit Circulateur vs Coupleur 50/50 vs Transmission, soit les 4 algorithmes de lecture, avec export direct CSV/Markdown/LaTeX.
+- **Onglet 3 — `3. Courbe d'Étalonnage`** : lance sur clic un balayage continu de $5$ à $30$ points (plage min/max configurable en traction et compression) pour la méthode mécanique active et trace l'étalonnage $\Delta\lambda_B(\varepsilon_{\text{vraie}})$, la linéarité $\varepsilon_{\text{mes}} \pm u_{\text{GUM}}$ vs $\varepsilon_{\text{vraie}}$ et l'erreur résiduelle comparée des 4 algorithmes.
+- **Onglet 4 — `4. Bilan de Puissance & Exports`** : compare en barres groupées alignées le bilan étape par étape (`mW` et `dBm`) entre **Circulateur 3 ports** et **Coupleur 50/50**, et propose le téléchargement immédiat des CSV (incluant `Puissance Avant/Après (mW/px)`), tableaux Markdown/LaTeX échappés ainsi que des figures haute résolution (`PNG 300 DPI` et `SVG`) générées à la demande.
+- **Onglet 5 — `5. Mesures Réelles (CSV / TXT)`** : importe des spectres mesurés sur un banc réel (`.csv`, `.txt`, `.tsv`, point ou virgule décimale) — ou charge un exemple SR75C-G08 — calcule les **35 paramètres unifiés**, permet d'**épingler la mesure réelle dans le Comparateur Universel** et exporte les résultats.
 
 ### 2.3 Manipulations types pour la prise en main
 
@@ -132,9 +146,9 @@ fichiers = construire_exports(res)
 
 Travailler autour de $850\,\text{nm}$ plutôt qu'aux longueurs d'onde télécoms ($1550\,\text{nm}$) répond à une contrainte économique et pédagogique : dans le proche infrarouge sous $900\,\text{nm}$, on peut exploiter un spectromètre compact à barrette CCD **silicium** beaucoup plus abordable qu'un analyseur de spectre optique ou qu'un détecteur InGaAs. Les paramètres instrumentaux du simulateur sont calés directement sur la fiche d'inspection du spectromètre **SR75C-G08** disponible pour le banc `[1]` :
 
-- **Étalonnage en longueur d'onde** : sur les $N_{\text{pix}} = 4000$ pixels ($p = 0 \dots 3999$), on évalue le polynôme cubique certifié $\lambda(p) = A_3 + A_2 p + A_1 p^2 + A_0 p^3$ avec $A_3 = 747{,}301940917969$, $A_2 = 0{,}049108579755$, $A_1 = -1{,}537862\times 10^{-6}$ et $A_0 = -2{,}81\times 10^{-10}$, couvrant de façon strictement croissante $747{,}302\,\text{nm}$ à $901{,}123\,\text{nm}$ `[1]`. Comme la dispersion angulaire du réseau Czerny-Turner rend ce pas non uniforme ($49{,}1\,\text{pm/pixel}$ à $p = 0$, $23{,}3\,\text{pm/pixel}$ à $p = 3999$, soit $38{,}5\,\text{pm}$ en moyenne), nous calculons le pas local exact par `np.gradient` au lieu d'utiliser une constante moyenne.
+- **Étalonnage en longueur d'onde** : sur les $N_{\text{pix}} = 4000$ pixels ($p = 0 \dots 3999$), on évalue le polynôme cubique d'étalonnage $\lambda(p) = A_3 + A_2 p + A_1 p^2 + A_0 p^3$ avec $A_3 = 747{,}301940917969$, $A_2 = 0{,}049108579755$, $A_1 = -1{,}537862\times 10^{-6}$ et $A_0 = -2{,}81\times 10^{-10}$, couvrant de façon croissante $747{,}302\,\text{nm}$ à $901{,}123\,\text{nm}$ `[1]`. Comme la dispersion angulaire du réseau Czerny-Turner rend ce pas non uniforme ($49{,}1\,\text{pm/pixel}$ à $p = 0$, $23{,}3\,\text{pm/pixel}$ à $p = 3999$, soit $38{,}5\,\text{pm}$ en moyenne), nous calculons le pas local par `np.gradient` au lieu d'utiliser une constante moyenne.
 - **Fonction d'appareil et intégration par pixel** : la fente d'entrée de $10\,\mu\text{m}$ donne une résolution mesurée de $0{,}22\,\text{nm}$ à $772{,}43\,\text{nm}$, $0{,}24\,\text{nm}$ à $794{,}64\,\text{nm}$ et $0{,}25\,\text{nm}$ à $842{,}37\,\text{nm}$ `[1]`. Le spectre haute résolution est donc convolué par une fonction d'appareil gaussienne (LSF) de $\text{FWHM}_{\text{inst}} = 0{,}25\,\text{nm}$ via `scipy.signal.fftconvolve`, puis intégré exactement sur les bornes spectrales de chaque pixel par intégrale cumulative (`cumulative_trapezoid` + `np.interp`).
-- **Radiométrie CCD silicium et bruit EMVA 1288** : le rendement quantique du silicium décroît de $\approx 0{,}72$ à $750\,\text{nm}$ vers $\approx 0{,}38$ à $900\,\text{nm}$. Le débit optique de fente ($\eta_{\text{opt}} = 2{,}38\times 10^{-5}$) et le gain de conversion ($0{,}10\,\text{ADU}/e^-$) sont calibrés de façon à ce que le pic réfléchi nominal ($P_0 = 10\,\text{mW}$, $t_{\text{int}} = 10\,\text{ms}$) atteigne $\sim 32\,000\,\text{ADU}$, en accord avec le seuil de sensibilité mesuré sur fiche ($21\,033\,\text{ADU}$ à $10\,\text{ms}$ pour une exigence $> 20\,000$) `[1]`. Le bruit réunit grenaille poissonnienne, courant d'obscurité échelonné à $1100 \pm 40\,\text{ADU}$ à $1\,\text{ms}$ `[1]` et bruit de lecture de $15\,\text{ADU}$, avant écrêtage sur 16 bits ($[0, 65\,535]\,\text{ADU}$).
+- **Radiométrie CCD silicium et bruit EMVA 1288** : le rendement quantique du silicium décroît de $\approx 0{,}72$ à $750\,\text{nm}$ vers $\approx 0{,}38$ à $900\,\text{nm}$. Le débit optique de fente ($\eta_{\text{opt}} = 2{,}38\times 10^{-5}$) et le gain de conversion ($0{,}10\,\text{ADU}/e^-$) sont calibrés de façon à ce que le pic réfléchi nominal ($P_0 = 10\,\text{mW}$, $t_{\text{int}} = 10\,\text{ms}$) atteigne $\sim 32\,000\,\text{ADU}$, en accord avec le seuil de sensibilité mesuré sur fiche ($21\,033\,\text{ADU}$ à $10\,\text{ms}$ pour une exigence $> 20\,000$) `[1]`. Le bruit réunit grenaille poissonnienne, courant d'obscurité échelonné à $1100 \pm 40\,\text{ADU}$ à $1\,\text{ms}$ `[1]` (enveloppe conservative incluant la dispersion pixel à pixel DSNU) et bruit de lecture de $15\,\text{ADU}$, avant écrêtage sur 16 bits ($[0, 65\,535]\,\text{ADU}$). Deux autres préréglages (`2048 px` et `4096 px`) permettent d'explorer l'impact de l'échantillonnage spectral.
 - **Gestion assumée de la saturation en Transmission** : en mode Transmission, le continuum large bande de la SLED ($40\,\text{nm}$) arrive en simple traversée sur le capteur, soit un flux par pixel environ dix fois supérieur à celui d'un pic réfléchi. À $t_{\text{int}} = 10\,\text{ms}$, le CAN 16 bits sature donc physiquement. Nous avons fait le choix de conserver $t_{\text{int}} = 10\,\text{ms}$ par défaut sans abaisser ce réglage à l'insu de l'utilisateur, afin de reproduire le comportement réel du détecteur et de guider vers un réglage à $t_{\text{int}} \approx 1\,\text{ms}$ via une alerte dédiée.
 
 ### 3.2 Source SLED, coupleur 90/10 et cascade WDM incohérente
@@ -177,7 +191,7 @@ Les constantes élasto-optiques et thermo-optiques de référence proviennent de
 | Dilatation $\alpha$ & $dn/dT$ | $+0{,}55\times 10^{-6}\,\text{K}^{-1}$ ; $+8{,}6\times 10^{-6}\,\text{K}^{-1}$ `[5]` | $+70\times 10^{-6}\,\text{K}^{-1}$ ; $-130\times 10^{-6}\,\text{K}^{-1}$ `[5]` |
 | Sensibilité thermique $S_T$ | $+5{,}49\,\text{pm/K}$ | $-14{,}97\,\text{pm/K}$ (option POF recuite $-35\,\text{pm/K}$) |
 | Atténuation linéique $\alpha_{\text{att}}$ | $0{,}002\,\text{dB/m}$ | $0{,}20\,\text{dB/m}$ (réglable $0{,}1\text{–}1{,}0\,\text{dB/m}$) |
-| Seuils (Sûr / Alerte / Rupture) | $5\,000$ / $10\,000$ / $12\,000\,\mu\varepsilon$ | $15\,000$ / $40\,000$ / $60\,000\,\mu\varepsilon$ |
+| Seuils (Service / Alerte / Rupture) | $5\,000$ / $10\,000$ / $12\,000\,\mu\varepsilon$ | $15\,000$ / $40\,000$ / $60\,000\,\mu\varepsilon$ |
 
 Deux points méritent une attention particulière lors de l'interprétation : d'une part, avec un indice de gaine $n_g = 1{,}415$, une fibre PMMA standard possède une ouverture numérique $\text{ON} \approx 0{,}434$ et guide de nombreux modes à $850\,\text{nm}$ ; la TMM monomode reste donc une approximation indicative (signalée par un bandeau d'avertissement dans l'interface) sauf emploi d'une fibre microstructurée ou à cœur réduit. D'autre part, le simulateur modélise l'élongation axiale pure ; en cas de compression transversale ou de collage imparfait, une biréfringence et un dédoublement de pic apparaîtraient, comme l'ont analysé Urban et al. `[10]`.
 
@@ -205,37 +219,40 @@ Les incertitudes combinées (incertitude statistique d'ajustement ou $\Delta\lam
 
 ```text
 FBG_sim/
+├── LICENSE                   # Licence MIT
+├── pyproject.toml            # Métadonnées PEP 621 (pip install -e .) et config pytest
 ├── requirements.txt          # Dépendances open-source figées
 ├── README.md                 # Présente documentation technique et scientifique
-├── app.py                    # Interface Streamlit (4 onglets, cache sur dicts sérialisables)
+├── .github/workflows/ci.yml  # Intégration continue GitHub Actions (Linux & Windows)
+├── app.py                    # Interface Streamlit (5 onglets, cache sur dicts sérialisables)
 ├── core/
 │   ├── types.py              # Constantes, grille spectrale, dataclasses figées et valider_config
 │   ├── materials.py          # Dispersion (refractiveindex + repli analytique) & Silice/PMMA
 │   ├── source.py             # Modèle radiométrique SLED + pertes d'injection optionnelles
 │   ├── passive_optics.py     # Coupleur 90/10, Circulateur, Coupleur 50/50, connecteurs
 │   ├── fbg.py                # Solveur TMM vectorisé complex128 + cascade WDM incohérente
-│   ├── mechanics.py          # 4 bancs mécaniques + seuils de sécurité / rupture
+│   ├── mechanics.py          # 4 bancs mécaniques (traction/compression) + seuils de rupture
 │   ├── thermal.py            # Écart ΔT et calcul du biais thermique non compensé
-│   └── spectrometer.py       # Polynôme SR75C-G08, convolution LSF, binning et bruit EMVA 1288
+│   └── spectrometer.py       # Polynôme SR75C-G08 + préréglages, LSF, binning et bruit EMVA 1288
 ├── pipeline/
 │   ├── bench.py              # Orchestrateur Avant/Après, bilan de puissance, balayage continu
-│   └── demodulation.py       # 4 algorithmes de détection + chaîne de repli + ufloat GUM
+│   └── demodulation.py       # 4 algorithmes + import CSV expérimental + chaîne de repli + ufloat GUM
 ├── reporting/
 │   └── exports.py            # Plotly, Matplotlib (PNG 300 DPI / SVG), Graphviz DOT, CSV/MD/LaTeX
 └── tests/
-    └── test_physique.py      # Suite pytest de validation physique et d'intégrité
+    └── test_physique.py      # Suite pytest de validation physique, métrologique et UI
 ```
 
 Trois choix d'architecture structurent le code :
-- **Séparation stricte Physique / Interface** : aucun module de `core/`, `pipeline/` ou `reporting/` n'importe `streamlit`, ce qui garantit l'exécution autonome en script et en tests unitaires.
-- **Vectorisation intégrale sur les longueurs d'onde** : toutes les opérations sur les $32\,001$ points spectraux sont exprimées en tableaux NumPy/SciPy ; la seule boucle Python porte sur les $M$ tronçons spatiaux de la TMM.
-- **Robustesse des exports et du cache** : les configurations sont des `@dataclass(frozen=True)` sérialisables alimentant `@st.cache_data` par dictionnaires, et les formateurs Markdown/LaTeX de `reporting/exports.py` sont écrits en Python pur (sans exiger `jinja2` ni `tabulate`).
+- **Séparation Physique / Interface** : aucun module de `core/`, `pipeline/` ou `reporting/` n'importe `streamlit`, ce qui permet l'exécution autonome en script et en tests unitaires.
+- **Vectorisation sur les longueurs d'onde** : les opérations sur les $32\,001$ points spectraux sont exprimées en tableaux NumPy/SciPy ; la seule boucle Python porte sur les $M$ tronçons spatiaux de la TMM.
+- **Autonomie des exports et du cache** : les configurations sont des `@dataclass(frozen=True)` sérialisables alimentant `@st.cache_data` par dictionnaires, et les formateurs Markdown/LaTeX de `reporting/exports.py` sont écrits en Python pur (sans exiger `jinja2` ni `tabulate`).
 
 ---
 
 ## 5. Validation automatique et limites du modèle
 
-La commande `pytest -q` exécute `tests/test_physique.py` (`16` tests vérifiant : $|R + T - 1| < 10^{-12}$ pour réseaux uniformes, apodisés et *chirpés* par cantilever ; normalisation $\int S_{\text{SLED}}\,d\lambda = P_0$ à $< 10^{-4}$ ; indices et sensibilités Silice/PMMA ; compensation thermique à $\Delta T = +15\,^\circ\text{C}$ et $\varepsilon = 1000\,\mu\varepsilon$ avec erreur $< 5\,\mu\varepsilon$ ; polynôme SR75C-G08 ; écart $\approx 4{,}62\,\text{dB}$ entre coupleur 50/50 et circulateur ; équivalence TMM $M=1$ / CMT analytique ; niveau nominal $25\,000\text{–}40\,000\,\text{ADU}$ ; absence d'import `streamlit` dans le cœur ; gestion sans exception de la rupture fibre).
+La commande `pytest -q` exécute `tests/test_physique.py` (`30` tests vérifiant : $|R + T - 1| < 10^{-12}$ pour réseaux uniformes, apodisés, *chirpés* par cantilever et en cascade WDM avec recouvrement ; normalisation $\int S_{\text{SLED}}\,d\lambda = P_0$ à $< 10^{-4}$ ; indices et sensibilités Silice/PMMA ; compensation thermique à $\Delta T = +15\,^\circ\text{C}$ et exactitude de $\Delta T_{\text{mes}}$ même sous grand écart WDM ; annulation en mode commun de la gigue connecteur dans $\varepsilon_{\text{comp}}$ ; déformation compressive négative ; saturation en mode Transmission à $10\,\text{ms}$, fonctionnement nominal à $1\,\text{ms}$ et alerte de saturation sur la voie moniteur $10\,\%$ ; polynôme SR75C-G08 et préréglages ; écart $\approx 4{,}62\,\text{dB}$ entre coupleur 50/50 et circulateur ; équivalence TMM $M=1$ / CMT analytique ; niveau nominal $25\,000\text{–}40\,000\,\text{ADU}$ ; absence d'import `streamlit` dans le cœur ; gestion sans exception de la rupture fibre ; validité des exports LaTeX sans Unicode brut ; import CSV expérimental et test UI `AppTest`).
 
 **Limites à retenir lors des essais sur banc réel** :
 1. Le solveur suppose une propagation **monomode** (indicative dans le cas d'une POF PMMA standard à $\text{ON} \approx 0{,}434$) et ne modélise pas le dédoublement de polarisation sous contrainte latérale asymétrique `[10]`.

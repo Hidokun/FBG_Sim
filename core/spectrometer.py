@@ -8,8 +8,12 @@ barrette CCD silicium 4000 pixels, CAN 16 bits [0, 65 535] ADU) :
 - Radiométrie calibrée : ``η_opt = 2,38e-5`` et ``K_ADC = 0,10 ADU/e⁻``
   (10 e⁻/ADU), produisant ~32 000 ADU en réflexion nominale à 10 ms (dans
   la plage attendue 25 000–40 000 ADU, cohérente avec > 20 000 coups à 10 ms).
-- Bruit détecteur EMVA 1288 (grenaille Poisson, obscurité 1100 ± 40 ADU à 1 ms,
-  bruit de lecture 15 ADU) reproductible par ``np.random.default_rng(seed)``.
+- Bruit détecteur EMVA 1288 (grenaille Poisson, ligne de base d'obscurité
+  ``1000 + 100·t_ms`` soit 1100 ADU à 1 ms avec dispersion conservative
+  ``40·√t_ms`` ADU intégrant la tolérance d'usine ±40 ADU à 1 ms, et bruit de
+  lecture 15 ADU) reproductible par ``np.random.default_rng(seed)``.
+- Prise en charge du modèle ``JINSP SR75C-G08`` par défaut ainsi que de
+  deux préréglages de barrette CCD silicium (2048 px et 4096 px).
 """
 
 from __future__ import annotations
@@ -25,11 +29,12 @@ from core.types import (
     C_M_S,
     ConfigSpectrometre,
     H_J_S,
+    ModeleSpectrometre,
     ResultatSpectrometre,
     SignalOptique,
 )
 
-# Coefficients d'étalonnage certifiés du SR75C-G08 (pixel -> longueur d'onde nm)
+# Coefficients d'étalonnage du SR75C-G08 issus de la fiche technique (pixel -> longueur d'onde nm)
 N_PIXELS_SR75C: int = 4000
 COEFF_A3: float = 747.301940917969
 COEFF_A2: float = 0.049108579755
@@ -43,19 +48,37 @@ BRUIT_LECTURE_ADU: float = 15.0
 SATURATION_ADU: float = 65535.0
 
 
-def grille_pixels() -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """Calcule la grille d'étalonnage SR75C-G08, le pas local et les bornes pixels.
+def grille_pixels(
+    modele: ModeleSpectrometre = "JINSP SR75C-G08",
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Calcule la grille d'étalonnage CCD silicium, le pas local et les bornes pixels.
+
+    Paramètres
+    ----------
+    modele : ModeleSpectrometre, optionnel
+        Préréglage du spectromètre (par défaut ``"JINSP SR75C-G08"``).
 
     Retourne
     -------
     tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]
         ``(lambda_pixels_nm, pas_local_nm, bornes_pixels_nm)``.
     """
-    p = np.arange(N_PIXELS_SR75C, dtype=np.float64)
-    lambda_pixels = COEFF_A3 + COEFF_A2 * p + COEFF_A1 * (p**2) + COEFF_A0 * (p**3)
+    if modele == "HR compact 750–900 nm (2048 px)":
+        n_pixels = 2048
+        p = np.arange(n_pixels, dtype=np.float64)
+        lambda_pixels = 750.0 + 0.07625 * p - 1.46e-6 * (p**2)
+    elif modele == "Haute résolution 800–880 nm (4096 px)":
+        n_pixels = 4096
+        p = np.arange(n_pixels, dtype=np.float64)
+        lambda_pixels = 800.0 + 0.0205 * p - 2.36e-7 * (p**2)
+    else:
+        n_pixels = N_PIXELS_SR75C
+        p = np.arange(n_pixels, dtype=np.float64)
+        lambda_pixels = COEFF_A3 + COEFF_A2 * p + COEFF_A1 * (p**2) + COEFF_A0 * (p**3)
+
     pas_local = np.gradient(lambda_pixels)
 
-    bornes = np.empty(N_PIXELS_SR75C + 1, dtype=np.float64)
+    bornes = np.empty(n_pixels + 1, dtype=np.float64)
     bornes[1:-1] = 0.5 * (lambda_pixels[:-1] + lambda_pixels[1:])
     bornes[0] = lambda_pixels[0] - 0.5 * (lambda_pixels[1] - lambda_pixels[0])
     bornes[-1] = lambda_pixels[-1] + 0.5 * (lambda_pixels[-1] - lambda_pixels[-2])
@@ -105,8 +128,9 @@ def acquerir(
     dsp_conv = fftconvolve(signal.dsp_w_par_nm, noyau, mode="same")
     dsp_conv = np.maximum(dsp_conv, 0.0)
 
-    # 2. Grille pixel SR75C-G08 et éventuelle gigue de répétabilité connecteur
-    lambda_pixels, pas_local, bornes = grille_pixels()
+    # 2. Grille pixel du spectromètre et éventuelle gigue de répétabilité connecteur
+    lambda_pixels, pas_local, bornes = grille_pixels(cfg.modele)
+    n_pixels = lambda_pixels.size
     rng = np.random.default_rng(int(cfg.seed) + int(seed_offset))
     decalage_rep_nm = 0.0
     if cfg.bruit_repetabilite_connecteur and cfg.sigma_rep_nm > 0.0:
@@ -136,8 +160,8 @@ def acquerir(
         n_elec_pois = rng.poisson(np.clip(n_elec_moy, 0.0, 1e12)).astype(np.float64)
         # Bruit d'obscurité + bruit de lecture gaussien (modèle EMVA 1288)
         sigma_dark = 40.0 * math.sqrt(max(float(cfg.t_int_ms), 0.1))
-        dark_adu = rng.normal(fond_moy_adu, sigma_dark, size=N_PIXELS_SR75C)
-        lecture_adu = rng.normal(0.0, BRUIT_LECTURE_ADU, size=N_PIXELS_SR75C)
+        dark_adu = rng.normal(fond_moy_adu, sigma_dark, size=n_pixels)
+        lecture_adu = rng.normal(0.0, BRUIT_LECTURE_ADU, size=n_pixels)
         adu_brut = n_elec_pois * GAIN_CONVERSION_ADU_PAR_E + dark_adu + lecture_adu
     else:
         adu_brut = n_elec_moy * GAIN_CONVERSION_ADU_PAR_E + fond_moy_adu
@@ -150,7 +174,7 @@ def acquerir(
         lambda_pixels <= (cfg.lambda_centre_nm + demi_span)
     )
     if not np.any(masque_fenetre):
-        masque_fenetre = np.ones(N_PIXELS_SR75C, dtype=bool)
+        masque_fenetre = np.ones(n_pixels, dtype=bool)
 
     saturation_detectee = bool(np.any(adu[masque_fenetre] >= SATURATION_ADU))
 
