@@ -119,7 +119,7 @@ fichiers = construire_exports(res)
 
 La barre latérale est structurée en deux niveaux afin de rester immédiatement lisible tout en gardant **100 % des paramètres physiques éditables** :
 
-- **Scénarios rapides & Épinglage** : chargement en un clic de 5 montages types, réinitialisation complète et bouton **📌 Épingler** pour sauvegarder n'importe quelle configuration dans le Comparateur Universel.
+- **Scénarios rapides & Épinglage** : chargement en un clic de 5 montages types, réinitialisation complète et bouton **Épingler** pour sauvegarder n'importe quelle configuration dans le Comparateur Universel.
 - **1. Réglages essentiels** *(toujours visibles)* : matériau de la fibre (`Silice` ou `PMMA`), architecture optique (`Réflexion — Circulateur 3 ports`, `Réflexion — Coupleur 50/50`, `Transmission directe`), FBG de référence en température (`ON/OFF`), température ambiante $T$, dispositif mécanique (traction et compression $\varepsilon < 0$), temps d'exposition CCD et algorithme de lecture du pic.
 - **2. Paramètres détaillés (mode avancé)** *(5 panneaux repliables)* : réglage fin de tous les paramètres sans valeur nominale figée (`λ_B0`, $T_0$, $L_g$, $\delta n_{\text{ac}}$, $\delta n_{\text{dc}}$, $\eta$, apodisation, $d_{\text{sep}}$, ratio du coupleur d'entrée $50\text{–}99\,\%$, pertes d'insertion/isolation, puissance SLED, cavité FP, géométrie mécanique complète, préréglage du spectromètre CCD silicium et incertitudes sur $S_\varepsilon$ / $S_T$).
 
