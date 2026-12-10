@@ -1,5 +1,7 @@
 # FBG_sim : Simulateur de banc optique à capteurs FBG (750-900 nm)
 
+**Application en ligne :** https://fbgsim-s8wakcdb8zqujqyuhpaxk8.streamlit.app/
+
 `FBG_sim` est l'outil de simulation et de dépouillement développé dans le cadre du projet ENSIL-ENSCI / Jeulin sur un banc pédagogique à réseaux de Bragg (FBG) fonctionnant autour de `850 nm` avec le spectromètre CCD silicium `SR75C-G08`.
 
 Il regroupe :
