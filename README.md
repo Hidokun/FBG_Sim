@@ -26,8 +26,6 @@ pytest -q
 streamlit run app.py
 ```
 
-Sous Linux / macOS, activer l'environnement avec `source .venv/bin/activate`.
-
 ---
 
 ## 2. Utilisation de l'interface (`app.py`)
