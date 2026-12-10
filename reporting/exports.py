@@ -195,7 +195,7 @@ def _extraire_ordonnees(
         return x_pix, etat.mesure.puissance_pixel_w[masque] * 1e3, "Puissance optique par pixel (mW)"
 
     if echelle == "Coups CCD (ADU)":
-        return x_pix, etat.mesure.adu[masque], "Intensité CCD (ADU)"
+        return x_pix, etat.mesure.adu[masque], "Signal du convertisseur 16 bits (coups)"
 
     if echelle == "Puissance normalisée":
         if mode == "Transmission" and etat.t_norm_pixels is not None:
@@ -291,9 +291,9 @@ def construire_schema_dot(resultat: ResultatBanc) -> str:
         else cfg.fbg_capteur.lambda_b0_nm
     )
 
-    col_ref = "#0ea5e9" if ref_on else "#94a3b8"
+    col_ref = "#374151" if ref_on else "#9ca3af"
     style_ref = "filled" if ref_on else "dashed,filled"
-    fill_ref = "#e0f2fe" if ref_on else "#f1f5f9"
+    fill_ref = "#f3f4f6" if ref_on else "#f9fafb"
     lbl_ref = (
         f"FBG de référence T (ON)\\nλ : {cfg.fbg_reference.lambda_b0_nm:.1f} → {lam_ref_ap:.3f} nm\\n"
         f"T : {cfg.thermique.t0_c:.1f} → {cfg.thermique.t_c:.1f} °C"
@@ -301,9 +301,8 @@ def construire_schema_dot(resultat: ResultatBanc) -> str:
         else "FBG de référence T (OFF)"
     )
 
-    col_meca = "#16a34a" if not resultat.etat_mecanique.fibre_rompue else "#dc2626"
-    if not meca_on:
-        col_meca = "#94a3b8"
+    col_meca = "#111827" if meca_on else "#9ca3af"
+    style_meca = "filled,bold" if resultat.etat_mecanique.fibre_rompue else ("filled" if meca_on else "dashed,filled")
     lbl_meca = (
         f"Dispositif mécanique (ON)\\n{cfg.mecanique.methode}\\nε = {resultat.eps_vraie_ue:+.0f} µε"
         if meca_on
@@ -337,18 +336,18 @@ def construire_schema_dot(resultat: ResultatBanc) -> str:
         "digraph BancFBG {",
         '  rankdir=LR;',
         '  bgcolor="transparent";',
-        '  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10];',
-        '  edge [fontname="Helvetica", fontsize=9, color="#334155"];',
-        f'  sled [label="{lbl_sled}", fillcolor="#fef3c7", color="#d97706"];',
-        f'  c_entree [label="{lbl_coup}", fillcolor="#ede9fe", color="#7c3aed"];',
+        '  node [shape=box, style="rounded,filled", fontname="Times New Roman, serif", fontsize=10, fontcolor="#111827"];',
+        '  edge [fontname="Times New Roman, serif", fontsize=9, color="#111827", fontcolor="#111827"];',
+        f'  sled [label="{lbl_sled}", fillcolor="#ffffff", color="#111827"];',
+        f'  c_entree [label="{lbl_coup}", fillcolor="#ffffff", color="#111827"];',
         f'  ref [label="{lbl_ref}", style="{style_ref},rounded", fillcolor="{fill_ref}", color="{col_ref}"];',
-        f'  capt [label="{lbl_capt}", fillcolor="#dcfce7", color="{col_meca}"];',
-        f'  meca [label="{lbl_meca}", shape=ellipse, fillcolor="#f8fafc", color="{col_meca}"];',
-        f'  spec [label="{lbl_spec}", fillcolor="#dbeafe", color="#2563eb"];',
-        f'  mon [label="{lbl_mon}", fillcolor="#f3e8ff", color="#9333ea"];',
+        f'  capt [label="{lbl_capt}", fillcolor="#ffffff", color="{col_meca}"];',
+        f'  meca [label="{lbl_meca}", shape=ellipse, style="{style_meca}", fillcolor="#f3f4f6", color="{col_meca}"];',
+        f'  spec [label="{lbl_spec}", fillcolor="#ffffff", color="#111827"];',
+        f'  mon [label="{lbl_mon}", fillcolor="#f3f4f6", color="#374151"];',
         f'  sled -> c_entree [label="{p_sled}"];',
-        f'  c_entree -> mon [label="{pct_m} % : {p_mon}", style=dashed];',
-        f'  meca -> capt [label="Collage {cfg.mecanique.eta_collage * 100:.0f} %", style=dotted];',
+        f'  c_entree -> mon [label="{pct_m} % : {p_mon}", style=dashed, color="#4b5563"];',
+        f'  meca -> capt [label="Collage {cfg.mecanique.eta_collage * 100:.0f} %", style=dotted, color="#4b5563"];',
     ]
 
     if mode == "Réflexion":
@@ -358,16 +357,16 @@ def construire_schema_dot(resultat: ResultatBanc) -> str:
             if cfg.optique.routage == "Circulateur 3 ports"
             else f"Coupleur 50/50\\nEL={cfg.optique.el_5050_db:.2f} dB | {cfg.optique.terminaison}"
         )
-        lignes.append(f'  rout [label="{nom_rout}", fillcolor="#ffe4e6", color="#e11d48"];')
+        lignes.append(f'  rout [label="{nom_rout}", fillcolor="#ffffff", color="#111827"];')
         lignes.append(f'  c_entree -> rout [label="{pct_p} % : {p_voie_p}"];')
         lignes.append(f'  rout -> ref [label="{lbl_liaison}"];')
         lignes.append(f'  ref -> capt [label="Série d={cfg.optique.d_sep_m:.2f} m"];')
-        lignes.append('  capt -> rout [label="Retour réfléchi", color="#dc2626"];')
-        lignes.append(f'  rout -> spec [label="{p_spec}", color="#dc2626"];')
+        lignes.append('  capt -> rout [label="Retour réfléchi", style=dashed, color="#4b5563"];')
+        lignes.append(f'  rout -> spec [label="{p_spec}", color="#111827", penwidth=1.4];')
     else:
         lignes.append(f'  c_entree -> ref [label="{pct_p} % ({lbl_liaison}) : {p_voie_p}"];')
         lignes.append(f'  ref -> capt [label="Série d={cfg.optique.d_sep_m:.2f} m"];')
-        lignes.append(f'  capt -> spec [label="Transmission : {p_spec}", color="#2563eb"];')
+        lignes.append(f'  capt -> spec [label="Transmission : {p_spec}", color="#111827", penwidth=1.4];')
 
     lignes.append("}")
     return "\n".join(lignes)
@@ -440,52 +439,52 @@ def extraire_parametres_unifies(resultat: ResultatBanc) -> pd.DataFrame:
         else "Solveur TMM"
     )
 
-    statut_comp = "Compensée par référence T" if m.epsilon_comp is not None else "Sans référence T (brute)"
-    statut_ccd = "SATURÉ (65 535 ADU)" if resultat.apres.mesure.saturation_detectee else cfg.spectrometre.modele
+    statut_comp = "Avec réseau de référence T" if m.epsilon_comp is not None else "Sans réseau de référence T"
+    statut_ccd = "SATURÉ (65 535 coups)" if resultat.apres.mesure.saturation_detectee else cfg.spectrometre.modele
     statut_tmm = "Écart < 10⁻¹²" if resultat.ecart_energie_tmm < 1e-12 else "Écart > 10⁻¹²"
     statut_on = f"{c.modele_dispersion} ({c.source_dispersion})"
 
     lignes: list[tuple[str, str, str, str, str, str, str]] = [
         # 1. Mesure & Température (9)
-        ("1. Mesure & Température", "Déformation finale retenue", "ε_mes", _val_u(eps_ret_u, 2), _inc_u(eps_ret_u, 2), "µε", statut_comp),
-        ("1. Mesure & Température", "Déformation appliquée (référence)", "ε_vraie", _fmt_val(resultat.eps_vraie_ue, 2), "—", "µε", cfg.mecanique.methode),
-        ("1. Mesure & Température", "Écart absolu de mesure", "Δε", _fmt_val(m.erreur_abs_ue, 2), "—", "µε", f"Algorithme : {m.statut_ajustement}"),
-        ("1. Mesure & Température", "Écart relatif de mesure", "|Δε|/|ε|", _fmt_val(m.erreur_rel_pct, 2), "—", "%", "Par rapport à ε_vraie"),
-        ("1. Mesure & Température", "Déformation brute (sans référence T)", "ε_brute", _val_u(m.epsilon_brute, 2), _inc_u(m.epsilon_brute, 2), "µε", "Inclut la dérive thermique"),
-        ("1. Mesure & Température", "Déformation compensée en température", "ε_comp", _val_u(m.epsilon_comp, 2), _inc_u(m.epsilon_comp, 2), "µε", "Référence T active" if m.epsilon_comp is not None else "Référence T désactivée"),
-        ("1. Mesure & Température", "Variation thermique appliquée", "ΔT_vrai", f"{resultat.delta_T_vrai_c:+.2f}", "—", "°C", f"{cfg.thermique.t0_c:.1f} → {cfg.thermique.t_c:.1f} °C"),
-        ("1. Mesure & Température", "Variation thermique mesurée", "ΔT_mes", _val_u(m.delta_T_mes, 2), _inc_u(m.delta_T_mes, 2), "°C", "Via FBG de référence" if m.delta_T_mes is not None else "Référence T désactivée"),
-        ("1. Mesure & Température", "Dérive thermique apparente sans référence", "ε_app,T", f"{biais_t_app:+.2f}", "—", "µε", "Biais si référence T absente"),
+        ("1. Mesure & Température", "Déformation mesurée", "ε_mes", _val_u(eps_ret_u, 2), _inc_u(eps_ret_u, 2), "µε", statut_comp),
+        ("1. Mesure & Température", "Déformation appliquée", "ε_app", _fmt_val(resultat.eps_vraie_ue, 2), "—", "µε", cfg.mecanique.methode),
+        ("1. Mesure & Température", "Écart de mesure", "Δε", _fmt_val(m.erreur_abs_ue, 2), "—", "µε", f"Méthode : {m.statut_ajustement}"),
+        ("1. Mesure & Température", "Écart relatif", "|Δε|/|ε|", _fmt_val(m.erreur_rel_pct, 2), "—", "%", "Par rapport à ε_app"),
+        ("1. Mesure & Température", "Déformation sans correction thermique", "ε_brute", _val_u(m.epsilon_brute, 2), _inc_u(m.epsilon_brute, 2), "µε", "Inclut la dérive thermique"),
+        ("1. Mesure & Température", "Déformation avec correction thermique", "ε_comp", _val_u(m.epsilon_comp, 2), _inc_u(m.epsilon_comp, 2), "µε", "Référence T active" if m.epsilon_comp is not None else "Référence T désactivée"),
+        ("1. Mesure & Température", "Écart de température appliqué", "ΔT_app", f"{resultat.delta_T_vrai_c:+.2f}", "—", "°C", f"{cfg.thermique.t0_c:.1f} → {cfg.thermique.t_c:.1f} °C"),
+        ("1. Mesure & Température", "Écart de température mesuré", "ΔT_mes", _val_u(m.delta_T_mes, 2), _inc_u(m.delta_T_mes, 2), "°C", "Via FBG de référence" if m.delta_T_mes is not None else "Référence T désactivée"),
+        ("1. Mesure & Température", "Biais thermique sans réseau de référence", "ε_app,T", f"{biais_t_app:+.2f}", "—", "µε", "Biais si référence T absente"),
         # 2. Métrologie spectrale (9)
-        ("2. Métrologie spectrale", "Longueur d'onde initiale capteur", "λ_B,capt(0)", _val_u(m.lambda_capteur0_nm, 4), _inc_u(m.lambda_capteur0_nm, 4), "nm", "État initial"),
-        ("2. Métrologie spectrale", "Longueur d'onde mesurée capteur", "λ_B,capt", _val_u(m.lambda_capteur_nm, 4), _inc_u(m.lambda_capteur_nm, 4), "nm", "État mesuré"),
+        ("2. Métrologie spectrale", "Longueur d'onde initiale du capteur", "λ_B,capt(0)", _val_u(m.lambda_capteur0_nm, 4), _inc_u(m.lambda_capteur0_nm, 4), "nm", "État initial"),
+        ("2. Métrologie spectrale", "Longueur d'onde du capteur sous charge", "λ_B,capt", _val_u(m.lambda_capteur_nm, 4), _inc_u(m.lambda_capteur_nm, 4), "nm", "État sous charge"),
         ("2. Métrologie spectrale", "Décalage spectral du capteur", "Δλ_B,capt", f"{m.delta_lambda_pm:+.2f}" if np.isfinite(m.delta_lambda_pm) else "—", "—", "pm", "Glissement de Bragg"),
-        ("2. Métrologie spectrale", "Longueur d'onde mesurée FBG de référence", "λ_B,réf", _val_u(m.lambda_ref_nm, 4), _inc_u(m.lambda_ref_nm, 4), "nm", "Référence T active" if m.lambda_ref_nm is not None else "Référence T désactivée"),
-        ("2. Métrologie spectrale", "Largeur optique du réseau (TMM)", "FWHM_opt", _fmt_val(resultat.fwhm_opt_nm, 4), "—", "nm", fwhm_opt_note),
-        ("2. Métrologie spectrale", "Largeur du pic lu sur le détecteur", "FWHM_CCD", _fmt_val(m.fwhm_nm, 4), "—", "nm", f"LSF = {cfg.spectrometre.fwhm_inst_nm:.2f} nm"),
-        ("2. Métrologie spectrale", "Qualité d'ajustement du pic", "R²", _fmt_val(m.r2, 4), "—", "—", f"Statut : {m.statut_ajustement}"),
-        ("2. Métrologie spectrale", "Rapport signal sur bruit optique", "RSB", _fmt_val(m.snr_db, 2), "—", "dB", f"t_int = {cfg.spectrometre.t_int_ms:.1f} ms"),
-        ("2. Métrologie spectrale", "Plus petite déformation détectable", "ε_min", _fmt_val(m.epsilon_min_ue, 2), "—", "µε", "Résolution limite GUM"),
+        ("2. Métrologie spectrale", "Longueur d'onde du réseau de référence", "λ_B,réf", _val_u(m.lambda_ref_nm, 4), _inc_u(m.lambda_ref_nm, 4), "nm", "Référence T active" if m.lambda_ref_nm is not None else "Référence T désactivée"),
+        ("2. Métrologie spectrale", "Largeur optique du réseau", "FWHM_opt", _fmt_val(resultat.fwhm_opt_nm, 4), "—", "nm", fwhm_opt_note),
+        ("2. Métrologie spectrale", "Largeur du pic sur le spectromètre", "FWHM_mes", _fmt_val(m.fwhm_nm, 4), "—", "nm", f"Fente {cfg.spectrometre.fwhm_inst_nm:.2f} nm"),
+        ("2. Métrologie spectrale", "Qualité de l'ajustement R²", "R²", _fmt_val(m.r2, 4), "—", "—", f"Statut : {m.statut_ajustement}"),
+        ("2. Métrologie spectrale", "Rapport signal sur bruit", "RSB", _fmt_val(m.snr_db, 2), "—", "dB", f"t_int = {cfg.spectrometre.t_int_ms:.1f} ms"),
+        ("2. Métrologie spectrale", "Seuil de détection en déformation", "ε_min", _fmt_val(m.epsilon_min_ue, 2), "—", "µε", "Limite liée au bruit et aux pixels"),
         # 3. Chaîne optique & Détecteur (7)
-        ("3. Chaîne optique & Détecteur", "Puissance optique source (linéaire)", "P_source,lin", f"{p_source_mw:.4g}" if np.isfinite(p_source_mw) else "—", "—", "mW", "Sortie SLED"),
-        ("3. Chaîne optique & Détecteur", "Puissance émise par la source", "P_source", _fmt_val(p_source_dbm, 2), "—", "dBm", f"SLED {cfg.sled.p0_mw:.2f} mW"),
-        ("3. Chaîne optique & Détecteur", "Puissance entrée spectromètre (linéaire)", "P_spec,lin", f"{p_spec_mw:.4g}" if np.isfinite(p_spec_mw) else "—", "—", "mW", f"{cfg.optique.mode} / {cfg.optique.routage}"),
-        ("3. Chaîne optique & Détecteur", "Puissance utile entrée spectromètre", "P_spec", _fmt_val(p_spec_dbm, 2), "—", "dBm", f"{cfg.optique.mode} / {cfg.optique.routage}"),
-        ("3. Chaîne optique & Détecteur", "Intensité maximale sur le CCD", "I_max", f"{i_max_adu:.0f}", "—", "ADU", statut_ccd),
-        ("3. Chaîne optique & Détecteur", "Réflectivité crête du FBG capteur", "R_max", _fmt_val(resultat.r_max_fbg * 100.0, 2), "—", "%", cfg.fbg_capteur.apodisation),
-        ("3. Chaîne optique & Détecteur", "Erreur numérique conservation TMM", "|R+T-1|", f"{resultat.ecart_energie_tmm:.2e}", "—", "—", statut_tmm),
+        ("3. Chaîne optique & Détecteur", "Puissance émise par la source", "P_source", f"{p_source_mw:.4g}" if np.isfinite(p_source_mw) else "—", "—", "mW", "Sortie SLED"),
+        ("3. Chaîne optique & Détecteur", "Niveau émis par la source", "P_source,dBm", _fmt_val(p_source_dbm, 2), "—", "dBm", f"SLED {cfg.sled.p0_mw:.2f} mW"),
+        ("3. Chaîne optique & Détecteur", "Puissance reçue au spectromètre", "P_reçue", f"{p_spec_mw:.4g}" if np.isfinite(p_spec_mw) else "—", "—", "mW", f"{cfg.optique.mode}, {cfg.optique.routage}"),
+        ("3. Chaîne optique & Détecteur", "Niveau reçu au spectromètre", "P_reçue,dBm", _fmt_val(p_spec_dbm, 2), "—", "dBm", f"{cfg.optique.mode}, {cfg.optique.routage}"),
+        ("3. Chaîne optique & Détecteur", "Niveau maximal du convertisseur 16 bits", "I_max", f"{i_max_adu:.0f}", "—", "coups", statut_ccd),
+        ("3. Chaîne optique & Détecteur", "Réflectivité maximale du réseau", "R_max", _fmt_val(resultat.r_max_fbg * 100.0, 2), "—", "%", cfg.fbg_capteur.apodisation),
+        ("3. Chaîne optique & Détecteur", "Bilan d'énergie optique R + T - 1", "|R+T-1|", f"{resultat.ecart_energie_tmm:.2e}", "—", "—", statut_tmm),
         # 4. État mécanique de la fibre (4)
         ("4. État mécanique de la fibre", "Contrainte axiale dans la fibre", "σ_f", _fmt_val(em.sigma_f_mpa, 2), "—", "MPa", em.statut),
-        ("4. État mécanique de la fibre", "Gradient de déformation sur le FBG", "Δε_grad", _fmt_val(em.grad_eps_ue, 2), "—", "µε", "Uniforme" if em.uniforme else "Non uniforme (chirp)"),
-        ("4. État mécanique de la fibre", "Effort mécanique sur l'épreuve", "F", _fmt_val(em.force_n, 2), "—", "N", cfg.mecanique.methode),
-        ("4. État mécanique de la fibre", "Marge de sécurité avant rupture", "Marge", _fmt_val(em.marge_rupture_pct, 1), "—", "%", em.statut),
+        ("4. État mécanique de la fibre", "Gradient de déformation sur le réseau", "Δε_grad", _fmt_val(em.grad_eps_ue, 2), "—", "µε", "Uniforme" if em.uniforme else "Non uniforme (chirp)"),
+        ("4. État mécanique de la fibre", "Effort mécanique appliqué", "F", _fmt_val(em.force_n, 2), "—", "N", cfg.mecanique.methode),
+        ("4. État mécanique de la fibre", "Marge avant rupture de la fibre", "Marge", _fmt_val(em.marge_rupture_pct, 1), "—", "%", em.statut),
         # 5. Propriétés physiques de la fibre (6)
-        ("5. Propriétés physiques de la fibre", "Indice effectif du mode guidé", "n_eff", f"{c.n_eff_850:.5f}", "—", "—", statut_on),
-        ("5. Propriétés physiques de la fibre", "Indice de groupe chromatique", "n_g", f"{n_g_b0:.5f}", "—", "—", f"À {cfg.fbg_capteur.lambda_b0_nm:.1f} nm"),
-        ("5. Propriétés physiques de la fibre", "Dispersion chromatique matériau", "D_mat", f"{d_mat_b0:+.1f}", "—", "ps/(nm·km)", c.nom),
-        ("5. Propriétés physiques de la fibre", "Ouverture numérique de la fibre", "ON", f"{c.ouverture_numerique:.3f}", "—", "—", f"θ_acc = {c.theta_acc_deg:.1f}°"),
-        ("5. Propriétés physiques de la fibre", "Sensibilité mécanique du FBG", "S_ε", f"{c.s_eps_pm_ue:.4f}", "—", "pm/µε", f"k_ε = {c.k_eps:.4f}"),
-        ("5. Propriétés physiques de la fibre", "Sensibilité thermique du FBG", "S_T", f"{c.s_t_pm_k:+.3f}", "—", "pm/K", f"dn/dT = {c.dndt_k * 1e6:+.1f}×10⁻⁶ /K"),
+        ("5. Propriétés physiques de la fibre", "Indice effectif guidé", "n_eff", f"{c.n_eff_850:.5f}", "—", "—", statut_on),
+        ("5. Propriétés physiques de la fibre", "Indice de groupe", "n_g", f"{n_g_b0:.5f}", "—", "—", f"À {cfg.fbg_capteur.lambda_b0_nm:.1f} nm"),
+        ("5. Propriétés physiques de la fibre", "Dispersion chromatique du matériau", "D_mat", f"{d_mat_b0:+.1f}", "—", "ps/(nm·km)", c.nom),
+        ("5. Propriétés physiques de la fibre", "Ouverture numérique", "ON", f"{c.ouverture_numerique:.3f}", "—", "—", f"θ_acc = {c.theta_acc_deg:.1f}°"),
+        ("5. Propriétés physiques de la fibre", "Sensibilité à la déformation", "S_ε", f"{c.s_eps_pm_ue:.4f}", "—", "pm/µε", f"k_ε = {c.k_eps:.4f}"),
+        ("5. Propriétés physiques de la fibre", "Sensibilité à la température", "S_T", f"{c.s_t_pm_k:+.3f}", "—", "pm/K", f"dn/dT = {c.dndt_k * 1e6:+.1f}×10⁻⁶ /K"),
     ]
     return pd.DataFrame(
         lignes,
@@ -533,50 +532,71 @@ def extraire_parametres_unifies_experimental(
         if np.isfinite(eps_ret_nom)
         else float("nan")
     )
-    statut_comp = "Compensée par référence T" if m.epsilon_comp is not None else "Sans référence T (brute)"
-    src_avant = "Spectre Avant importé" if spec_avant is not None else "Référence synthétique ε=0"
+    statut_comp = "Avec réseau de référence T" if m.epsilon_comp is not None else "Sans réseau de référence T"
+    src_avant = "Spectre avant charge importé" if spec_avant is not None else "État initial simulé (0 µε)"
 
     lignes: list[tuple[str, str, str, str, str, str, str]] = [
-        ("1. Mesure & Température", "Déformation finale retenue", "ε_mes", _val_u(eps_ret_u, 2), _inc_u(eps_ret_u, 2), "µε", statut_comp),
-        ("1. Mesure & Température", "Déformation appliquée (référence)", "ε_vraie", _fmt_val(eps_ref_ue, 2) if eps_ref_ue is not None else "—", "—", "µε", "Référence utilisateur" if eps_ref_ue is not None else "Mesure expérimentale"),
-        ("1. Mesure & Température", "Écart absolu de mesure", "Δε", _fmt_val(err_abs, 2), "—", "µε", f"Algorithme : {m.statut_ajustement}"),
-        ("1. Mesure & Température", "Écart relatif de mesure", "|Δε|/|ε|", _fmt_val(err_rel, 2), "—", "%", "Par rapport à la référence" if eps_ref_ue is not None else "Non renseigné"),
-        ("1. Mesure & Température", "Déformation brute (sans référence T)", "ε_brute", _val_u(m.epsilon_brute, 2), _inc_u(m.epsilon_brute, 2), "µε", "Inclut la dérive thermique"),
-        ("1. Mesure & Température", "Déformation compensée en température", "ε_comp", _val_u(m.epsilon_comp, 2), _inc_u(m.epsilon_comp, 2), "µε", "Référence T active" if m.epsilon_comp is not None else "Référence T désactivée"),
-        ("1. Mesure & Température", "Variation thermique appliquée", "ΔT_vrai", f"{dt_ref_eff:+.2f}" if delta_t_ref_c is not None else "—", "—", "°C", "Référence utilisateur" if delta_t_ref_c is not None else "Mesure expérimentale"),
-        ("1. Mesure & Température", "Variation thermique mesurée", "ΔT_mes", _val_u(m.delta_T_mes, 2), _inc_u(m.delta_T_mes, 2), "°C", "Via FBG de référence" if m.delta_T_mes is not None else "Référence T désactivée"),
-        ("1. Mesure & Température", "Dérive thermique apparente sans référence", "ε_app,T", f"{biais_t_app:+.2f}" if delta_t_ref_c is not None else "—", "—", "µε", "Biais estimé" if delta_t_ref_c is not None else "Mesure expérimentale"),
-        ("2. Métrologie spectrale", "Longueur d'onde initiale capteur", "λ_B,capt(0)", _val_u(m.lambda_capteur0_nm, 4), _inc_u(m.lambda_capteur0_nm, 4), "nm", src_avant),
-        ("2. Métrologie spectrale", "Longueur d'onde mesurée capteur", "λ_B,capt", _val_u(m.lambda_capteur_nm, 4), _inc_u(m.lambda_capteur_nm, 4), "nm", "Spectre Après importé"),
+        ("1. Mesure & Température", "Déformation mesurée", "ε_mes", _val_u(eps_ret_u, 2), _inc_u(eps_ret_u, 2), "µε", statut_comp),
+        ("1. Mesure & Température", "Déformation appliquée", "ε_app", _fmt_val(eps_ref_ue, 2) if eps_ref_ue is not None else "—", "—", "µε", "Référence saisie" if eps_ref_ue is not None else "Mesure expérimentale"),
+        ("1. Mesure & Température", "Écart de mesure", "Δε", _fmt_val(err_abs, 2), "—", "µε", f"Méthode : {m.statut_ajustement}"),
+        ("1. Mesure & Température", "Écart relatif", "|Δε|/|ε|", _fmt_val(err_rel, 2), "—", "%", "Par rapport à la référence" if eps_ref_ue is not None else "Non renseigné"),
+        ("1. Mesure & Température", "Déformation sans correction thermique", "ε_brute", _val_u(m.epsilon_brute, 2), _inc_u(m.epsilon_brute, 2), "µε", "Inclut la dérive thermique"),
+        ("1. Mesure & Température", "Déformation avec correction thermique", "ε_comp", _val_u(m.epsilon_comp, 2), _inc_u(m.epsilon_comp, 2), "µε", "Référence T active" if m.epsilon_comp is not None else "Référence T désactivée"),
+        ("1. Mesure & Température", "Écart de température appliqué", "ΔT_app", f"{dt_ref_eff:+.2f}" if delta_t_ref_c is not None else "—", "—", "°C", "Référence saisie" if delta_t_ref_c is not None else "Mesure expérimentale"),
+        ("1. Mesure & Température", "Écart de température mesuré", "ΔT_mes", _val_u(m.delta_T_mes, 2), _inc_u(m.delta_T_mes, 2), "°C", "Via FBG de référence" if m.delta_T_mes is not None else "Référence T désactivée"),
+        ("1. Mesure & Température", "Biais thermique sans réseau de référence", "ε_app,T", f"{biais_t_app:+.2f}" if delta_t_ref_c is not None else "—", "—", "µε", "Biais estimé" if delta_t_ref_c is not None else "Mesure expérimentale"),
+        ("2. Métrologie spectrale", "Longueur d'onde initiale du capteur", "λ_B,capt(0)", _val_u(m.lambda_capteur0_nm, 4), _inc_u(m.lambda_capteur0_nm, 4), "nm", src_avant),
+        ("2. Métrologie spectrale", "Longueur d'onde du capteur sous charge", "λ_B,capt", _val_u(m.lambda_capteur_nm, 4), _inc_u(m.lambda_capteur_nm, 4), "nm", "Spectre sous charge importé"),
         ("2. Métrologie spectrale", "Décalage spectral du capteur", "Δλ_B,capt", f"{m.delta_lambda_pm:+.2f}" if np.isfinite(m.delta_lambda_pm) else "—", "—", "pm", "Glissement mesuré"),
-        ("2. Métrologie spectrale", "Longueur d'onde mesurée FBG de référence", "λ_B,réf", _val_u(m.lambda_ref_nm, 4), _inc_u(m.lambda_ref_nm, 4), "nm", "Référence T active" if m.lambda_ref_nm is not None else "Référence T désactivée"),
-        ("2. Métrologie spectrale", "Largeur optique du réseau (TMM)", "FWHM_opt", "—", "—", "nm", "Mesure directe (non déconvoluée)"),
-        ("2. Métrologie spectrale", "Largeur du pic lu sur le détecteur", "FWHM_CCD", _fmt_val(m.fwhm_nm, 4), "—", "nm", "Largeur mesurée"),
-        ("2. Métrologie spectrale", "Qualité d'ajustement du pic", "R²", _fmt_val(m.r2, 4), "—", "—", f"Statut : {m.statut_ajustement}"),
-        ("2. Métrologie spectrale", "Rapport signal sur bruit optique", "RSB", _fmt_val(m.snr_db, 2), "—", "dB", "Estimé sur le spectre importé"),
-        ("2. Métrologie spectrale", "Plus petite déformation détectable", "ε_min", _fmt_val(m.epsilon_min_ue, 2), "—", "µε", "Résolution limite GUM"),
-        ("3. Chaîne optique & Détecteur", "Puissance optique source (linéaire)", "P_source,lin", "—", "—", "mW", "Mesure directe (non simulée)"),
-        ("3. Chaîne optique & Détecteur", "Puissance émise par la source", "P_source", "—", "—", "dBm", "Mesure directe (non simulée)"),
-        ("3. Chaîne optique & Détecteur", "Puissance entrée spectromètre (linéaire)", "P_spec,lin", "—", "—", "mW", "Mesure directe (non simulée)"),
-        ("3. Chaîne optique & Détecteur", "Puissance utile entrée spectromètre", "P_spec", "—", "—", "dBm", "Mesure directe (non simulée)"),
-        ("3. Chaîne optique & Détecteur", "Intensité maximale sur le CCD", "I_max", f"{i_max_adu:.1f}", "—", "ADU", "SATURÉ (65 535 ADU)" if spec_apres.saturation_detectee else "Spectre importé"),
-        ("3. Chaîne optique & Détecteur", "Réflectivité crête du FBG capteur", "R_max", "—", "—", "%", "Mesure directe"),
-        ("3. Chaîne optique & Détecteur", "Erreur numérique conservation TMM", "|R+T-1|", "—", "—", "—", "Non applicable (données réelles)"),
+        ("2. Métrologie spectrale", "Longueur d'onde du réseau de référence", "λ_B,réf", _val_u(m.lambda_ref_nm, 4), _inc_u(m.lambda_ref_nm, 4), "nm", "Référence T active" if m.lambda_ref_nm is not None else "Référence T désactivée"),
+        ("2. Métrologie spectrale", "Largeur optique du réseau", "FWHM_opt", "—", "—", "nm", "Mesure directe (non déconvoluée)"),
+        ("2. Métrologie spectrale", "Largeur du pic sur le spectromètre", "FWHM_mes", _fmt_val(m.fwhm_nm, 4), "—", "nm", "Largeur mesurée"),
+        ("2. Métrologie spectrale", "Qualité de l'ajustement R²", "R²", _fmt_val(m.r2, 4), "—", "—", f"Statut : {m.statut_ajustement}"),
+        ("2. Métrologie spectrale", "Rapport signal sur bruit", "RSB", _fmt_val(m.snr_db, 2), "—", "dB", "Estimé sur le spectre importé"),
+        ("2. Métrologie spectrale", "Seuil de détection en déformation", "ε_min", _fmt_val(m.epsilon_min_ue, 2), "—", "µε", "Limite liée au bruit et aux pixels"),
+        ("3. Chaîne optique & Détecteur", "Puissance émise par la source", "P_source", "—", "—", "mW", "Mesure directe (non simulée)"),
+        ("3. Chaîne optique & Détecteur", "Niveau émis par la source", "P_source,dBm", "—", "—", "dBm", "Mesure directe (non simulée)"),
+        ("3. Chaîne optique & Détecteur", "Puissance reçue au spectromètre", "P_reçue", "—", "—", "mW", "Mesure directe (non simulée)"),
+        ("3. Chaîne optique & Détecteur", "Niveau reçu au spectromètre", "P_reçue,dBm", "—", "—", "dBm", "Mesure directe (non simulée)"),
+        ("3. Chaîne optique & Détecteur", "Niveau maximal du convertisseur 16 bits", "I_max", f"{i_max_adu:.1f}", "—", "coups", "SATURÉ (65 535 coups)" if spec_apres.saturation_detectee else "Spectre importé"),
+        ("3. Chaîne optique & Détecteur", "Réflectivité maximale du réseau", "R_max", "—", "—", "%", "Mesure directe"),
+        ("3. Chaîne optique & Détecteur", "Bilan d'énergie optique R + T - 1", "|R+T-1|", "—", "—", "—", "Non applicable (données réelles)"),
         ("4. État mécanique de la fibre", "Contrainte axiale dans la fibre", "σ_f", _fmt_val(sigma_f_mpa, 2), "—", "MPa", "Déduite de ε_mes"),
-        ("4. État mécanique de la fibre", "Gradient de déformation sur le FBG", "Δε_grad", "—", "—", "µε", "Mesure ponctuelle"),
-        ("4. État mécanique de la fibre", "Effort mécanique sur l'épreuve", "F", "—", "—", "N", "Mesure expérimentale"),
-        ("4. État mécanique de la fibre", "Marge de sécurité avant rupture", "Marge", _fmt_val(marge_pct, 1), "—", "%", "Déduite de ε_mes"),
-        ("5. Propriétés physiques de la fibre", "Indice effectif du mode guidé", "n_eff", f"{c.n_eff_850:.5f}", "—", "—", f"{c.modele_dispersion} ({c.source_dispersion})"),
-        ("5. Propriétés physiques de la fibre", "Indice de groupe chromatique", "n_g", f"{n_g_b0:.5f}", "—", "—", f"À {config.fbg_capteur.lambda_b0_nm:.1f} nm"),
-        ("5. Propriétés physiques de la fibre", "Dispersion chromatique matériau", "D_mat", f"{d_mat_b0:+.1f}", "—", "ps/(nm·km)", c.nom),
-        ("5. Propriétés physiques de la fibre", "Ouverture numérique de la fibre", "ON", f"{c.ouverture_numerique:.3f}", "—", "—", f"θ_acc = {c.theta_acc_deg:.1f}°"),
-        ("5. Propriétés physiques de la fibre", "Sensibilité mécanique du FBG", "S_ε", f"{c.s_eps_pm_ue:.4f}", "—", "pm/µε", f"k_ε = {c.k_eps:.4f}"),
-        ("5. Propriétés physiques de la fibre", "Sensibilité thermique du FBG", "S_T", f"{c.s_t_pm_k:+.3f}", "—", "pm/K", f"dn/dT = {c.dndt_k * 1e6:+.1f}×10⁻⁶ /K"),
+        ("4. État mécanique de la fibre", "Gradient de déformation sur le réseau", "Δε_grad", "—", "—", "µε", "Mesure ponctuelle"),
+        ("4. État mécanique de la fibre", "Effort mécanique appliqué", "F", "—", "—", "N", "Mesure expérimentale"),
+        ("4. État mécanique de la fibre", "Marge avant rupture de la fibre", "Marge", _fmt_val(marge_pct, 1), "—", "%", "Déduite de ε_mes"),
+        ("5. Propriétés physiques de la fibre", "Indice effectif guidé", "n_eff", f"{c.n_eff_850:.5f}", "—", "—", f"{c.modele_dispersion} ({c.source_dispersion})"),
+        ("5. Propriétés physiques de la fibre", "Indice de groupe", "n_g", f"{n_g_b0:.5f}", "—", "—", f"À {config.fbg_capteur.lambda_b0_nm:.1f} nm"),
+        ("5. Propriétés physiques de la fibre", "Dispersion chromatique du matériau", "D_mat", f"{d_mat_b0:+.1f}", "—", "ps/(nm·km)", c.nom),
+        ("5. Propriétés physiques de la fibre", "Ouverture numérique", "ON", f"{c.ouverture_numerique:.3f}", "—", "—", f"θ_acc = {c.theta_acc_deg:.1f}°"),
+        ("5. Propriétés physiques de la fibre", "Sensibilité à la déformation", "S_ε", f"{c.s_eps_pm_ue:.4f}", "—", "pm/µε", f"k_ε = {c.k_eps:.4f}"),
+        ("5. Propriétés physiques de la fibre", "Sensibilité à la température", "S_T", f"{c.s_t_pm_k:+.3f}", "—", "pm/K", f"dn/dT = {c.dndt_k * 1e6:+.1f}×10⁻⁶ /K"),
     ]
     return pd.DataFrame(
         lignes,
         columns=["Catégorie", "Paramètre", "Symbole", "Valeur", "Incertitude GUM", "Unité", "Statut / Interprétation"],
     )
+
+
+PARAMETRES_SYNTHESE_10: tuple[str, ...] = (
+    "Déformation mesurée",
+    "Déformation appliquée",
+    "Écart de mesure",
+    "Décalage spectral du capteur",
+    "Largeur optique du réseau",
+    "Largeur du pic sur le spectromètre",
+    "Puissance reçue au spectromètre",
+    "Niveau reçu au spectromètre",
+    "Rapport signal sur bruit",
+    "Contrainte axiale dans la fibre",
+)
+
+
+def filtrer_parametres_synthese(df: pd.DataFrame) -> pd.DataFrame:
+    """Filtre un tableau unifié (ou comparatif) sur les 10 grandeurs de synthèse."""
+    if df.empty or "Paramètre" not in df.columns:
+        return df
+    return df[df["Paramètre"].isin(PARAMETRES_SYNTHESE_10)].reset_index(drop=True)
 
 
 def construire_tableau_comparatif_unifie(
@@ -627,13 +647,13 @@ def tableau_comparaison_materiaux(
     res_silice_off: ResultatBanc,
     res_pmma_off: ResultatBanc,
 ) -> pd.DataFrame:
-    """Compare Silice vs PMMA (référence T active/inactive) sur les 35 paramètres unifiés."""
+    """Compare Silice et PMMA avec et sans réseau de référence sur les 35 grandeurs."""
     return construire_tableau_comparatif_unifie(
         {
-            "Silice (Référence T active)": extraire_parametres_unifies(res_silice),
-            "PMMA (Référence T active)": extraire_parametres_unifies(res_pmma),
-            "Silice (Sans référence T)": extraire_parametres_unifies(res_silice_off),
-            "PMMA (Sans référence T)": extraire_parametres_unifies(res_pmma_off),
+            "Silice (avec référence)": extraire_parametres_unifies(res_silice),
+            "Silice (sans référence)": extraire_parametres_unifies(res_silice_off),
+            "PMMA (avec référence)": extraire_parametres_unifies(res_pmma),
+            "PMMA (sans référence)": extraire_parametres_unifies(res_pmma_off),
         }
     )
 
@@ -645,11 +665,12 @@ def tableau_comparaison_materiaux(
 
 def figure_spectres_plotly(
     resultat: ResultatBanc,
-    echelle: EchelleSpectre = "Coups CCD (ADU)",
+    echelle: EchelleSpectre = "Puissance optique (mW)",
     superposer_ideal: bool = False,
     afficher_difference: bool = False,
+    zoom_capteur: bool = False,
 ) -> Any:
-    """Trace les spectres Avant vs Après contrainte avec marqueurs Bragg et résidu optionnel."""
+    """Trace les spectres avant et sous charge avec marqueurs de Bragg."""
     if not PLOTLY_DISPONIBLE:
         return None
     mode = resultat.config.optique.mode
@@ -662,8 +683,8 @@ def figure_spectres_plotly(
             x=x_av,
             y=y_av,
             mode="lines",
-            name="Avant sollicitation (référence)",
-            line=dict(color="#0072B2", width=2.0),
+            name="Avant charge (état initial)",
+            line=dict(color="#1d4ed8", width=2.0, dash="dash"),
         )
     )
     fig.add_trace(
@@ -671,8 +692,8 @@ def figure_spectres_plotly(
             x=x_ap,
             y=y_ap,
             mode="lines",
-            name="Après sollicitation (mesuré)",
-            line=dict(color="#D55E00", width=2.0),
+            name="Après charge (état sollicité)",
+            line=dict(color="#b91c1c", width=2.4, dash="solid"),
         )
     )
 
@@ -682,8 +703,8 @@ def figure_spectres_plotly(
                 x=x_ap,
                 y=y_ap - y_av,
                 mode="lines",
-                name="Différence (Après − Avant)",
-                line=dict(color="#009E73", width=1.6, dash="dot"),
+                name="Différence (Après - Avant)",
+                line=dict(color="#15803d", width=1.7, dash="dot"),
             )
         )
 
@@ -695,8 +716,8 @@ def figure_spectres_plotly(
                 x=x_id_av,
                 y=y_id_av,
                 mode="lines",
-                name="Réponse optique pure Avant (TMM)",
-                line=dict(color="#60a5fa", width=1.2, dash="dot"),
+                name="Spectre optique initial (avant fente)",
+                line=dict(color="#64748b", width=1.3, dash="dot"),
             )
         )
         fig.add_trace(
@@ -704,40 +725,45 @@ def figure_spectres_plotly(
                 x=x_id_ap,
                 y=y_id_ap,
                 mode="lines",
-                name="Réponse optique pure Après (TMM)",
-                line=dict(color="#f87171", width=1.2, dash="dot"),
+                name="Spectre optique sous charge (avant fente)",
+                line=dict(color="#0f172a", width=1.3, dash="dot"),
             )
         )
 
+    lam0 = float(resultat.config.fbg_capteur.lambda_b0_nm)
     lam_capt = float(resultat.mesures.lambda_capteur_nm.nominal_value)
     if np.isfinite(lam_capt):
         fig.add_vline(
             x=lam_capt,
-            line_dash="dash",
-            line_color="#D55E00",
-            annotation_text=f"λ_B,capt = {lam_capt:.3f} nm",
+            line_dash="dot",
+            line_color="#b91c1c",
+            annotation_text=f"Capteur = {lam_capt:.3f} nm",
             annotation_position="top right",
         )
-    if resultat.mesures.lambda_ref_nm is not None:
+    if resultat.mesures.lambda_ref_nm is not None and not zoom_capteur:
         lam_ref = float(resultat.mesures.lambda_ref_nm.nominal_value)
         if np.isfinite(lam_ref):
             fig.add_vline(
                 x=lam_ref,
-                line_dash="dash",
-                line_color="#009E73",
-                annotation_text=f"λ_B,réf = {lam_ref:.3f} nm",
+                line_dash="dashdot",
+                line_color="#15803d",
+                annotation_text=f"Référence T = {lam_ref:.3f} nm",
                 annotation_position="top left",
             )
 
     fig.update_layout(
-        title=f"Spectres du banc ({mode} — {resultat.constantes_materiau.nom})",
+        title=f"Spectres du banc ({mode}, {resultat.constantes_materiau.nom})",
         xaxis_title="Longueur d'onde λ (nm)",
         yaxis_title=ylab,
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
-        height=470,
+        height=460,
     )
+    if zoom_capteur:
+        cible = lam_capt if np.isfinite(lam_capt) else lam0
+        fig.update_xaxes(range=[min(lam0, cible) - 1.2, max(lam0, cible) + 1.2])
     return fig
 
 
@@ -746,19 +772,26 @@ def figure_comparaison_spectres_multiples_plotly(
     titre: str,
     ylab: str,
 ) -> Any:
-    """Superpose un nombre quelconque de spectres issus de configurations différentes."""
+    """Superpose plusieurs spectres avec couleurs et tracés distincts."""
     if not PLOTLY_DISPONIBLE:
         return None
-    palette = ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9", "#334155"]
+    styles = [
+        ("#1d4ed8", "dash"),
+        ("#b91c1c", "solid"),
+        ("#15803d", "dashdot"),
+        ("#d97706", "dot"),
+        ("#475569", "longdash"),
+    ]
     fig = go.Figure()
     for idx, (nom, x, y) in enumerate(courbes):
+        col, dash = styles[idx % len(styles)]
         fig.add_trace(
             go.Scatter(
                 x=x,
                 y=y,
                 mode="lines",
                 name=nom,
-                line=dict(color=palette[idx % len(palette)], width=2.0),
+                line=dict(color=col, width=2.0, dash=dash),
             )
         )
     fig.update_layout(
@@ -766,6 +799,7 @@ def figure_comparaison_spectres_multiples_plotly(
         xaxis_title="Longueur d'onde λ (nm)",
         yaxis_title=ylab,
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
         height=450,
@@ -776,18 +810,27 @@ def figure_comparaison_spectres_multiples_plotly(
 def figure_comparaison_materiaux_plotly(
     res_silice: ResultatBanc,
     res_pmma: ResultatBanc,
-    echelle: EchelleSpectre = "Coups CCD (ADU)",
+    echelle: EchelleSpectre = "Puissance optique (mW)",
 ) -> Any:
-    """Superpose les spectres Avant/Après pour la Silice et le PMMA."""
+    """Compare Avant et Après sur Silice et PMMA dans deux panneaux zoomés distincts."""
     if not PLOTLY_DISPONIBLE:
         return None
     mode = res_silice.config.optique.mode
-    fig = go.Figure()
-    ylab = "Intensité CCD (ADU)"
-    for res, prefixe, col_av, col_ap in (
-        (res_silice, "Silice", "#7dd3fc", "#0072B2"),
-        (res_pmma, "PMMA", "#fdba74", "#D55E00"),
-    ):
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        subplot_titles=(
+            "Fibre en silice (SiO2) : pic du capteur",
+            "Fibre polymère (PMMA) : pic du capteur",
+        ),
+    )
+
+    ylab = "Puissance optique par pixel (mW)"
+    panneaux = (
+        (1, res_silice, "Silice", "#1d4ed8", "#b91c1c"),
+        (2, res_pmma, "PMMA", "#1d4ed8", "#15803d"),
+    )
+    for col_idx, res, prefixe, col_av, col_ap in panneaux:
         x_av, y_av, ylab = _extraire_ordonnees(res.avant, echelle, mode)
         x_ap, y_ap, _ = _extraire_ordonnees(res.apres, echelle, mode)
         fig.add_trace(
@@ -795,26 +838,245 @@ def figure_comparaison_materiaux_plotly(
                 x=x_av,
                 y=y_av,
                 mode="lines",
-                name=f"{prefixe} — Avant",
-                line=dict(color=col_av, width=1.6, dash="dash"),
-            )
+                name=f"{prefixe} avant charge",
+                line=dict(color=col_av, width=1.9, dash="dash"),
+            ),
+            row=1,
+            col=col_idx,
         )
         fig.add_trace(
             go.Scatter(
                 x=x_ap,
                 y=y_ap,
                 mode="lines",
-                name=f"{prefixe} — Après",
-                line=dict(color=col_ap, width=2.2),
+                name=f"{prefixe} après charge",
+                line=dict(color=col_ap, width=2.4, dash="solid"),
+            ),
+            row=1,
+            col=col_idx,
+        )
+        lam0 = float(res.config.fbg_capteur.lambda_b0_nm)
+        lam_ap_r = float(res.mesures.lambda_capteur_nm.nominal_value)
+        lam_ap = lam_ap_r if np.isfinite(lam_ap_r) else lam0
+        fig.update_xaxes(
+            title_text="Longueur d'onde λ (nm)",
+            range=[min(lam0, lam_ap) - 1.2, max(lam0, lam_ap) + 1.2],
+            row=1,
+            col=col_idx,
+        )
+
+    fig.update_yaxes(title_text=ylab, row=1, col=1)
+    fig.update_yaxes(title_text=ylab, row=1, col=2)
+    fig.update_layout(
+        title="Décalage du pic capteur (Avant en bleu tireté, Après en trait plein)",
+        template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.08, xanchor="right", x=1.0),
+        height=430,
+    )
+    return fig
+
+
+def figure_derive_thermique_comparative_plotly(
+    dts: NDArray[np.float64],
+    sil_avec: list[float],
+    sil_sans: list[float],
+    pmma_avec: list[float],
+    pmma_sans: list[float],
+    eps_cible: float,
+    dt_actif: float = 0.0,
+) -> Any:
+    """Compare l'effet de la température avec et sans réseau de référence pour Silice et PMMA."""
+    if not PLOTLY_DISPONIBLE:
+        return None
+    fig = go.Figure()
+    courbes = (
+        ("Silice avec réseau de référence", sil_avec, "#1d4ed8", "solid", "circle", "#1d4ed8"),
+        ("Silice sans réseau de référence (+8,2 µε/°C)", sil_sans, "#3b82f6", "dash", "circle-open", "#3b82f6"),
+        ("PMMA avec réseau de référence", pmma_avec, "#b91c1c", "solid", "square", "#b91c1c"),
+        ("PMMA sans réseau de référence (-21,6 µε/°C)", pmma_sans, "#d97706", "dot", "triangle-up-open", "#d97706"),
+    )
+    for nom, vals, col, dash, sym, mcol in courbes:
+        fig.add_trace(
+            go.Scatter(
+                x=dts,
+                y=vals,
+                mode="lines+markers",
+                name=nom,
+                line=dict(color=col, width=2.1, dash=dash),
+                marker=dict(symbol=sym, size=7, color=mcol, line=dict(width=1.6, color=mcol)),
             )
         )
+    fig.add_hline(
+        y=eps_cible,
+        line_dash="dashdot",
+        line_color="#0f172a",
+        annotation_text=f"Déformation appliquée ({eps_cible:.0f} µε)",
+        annotation_position="bottom right",
+    )
+    if np.isfinite(dt_actif) and float(dts[0]) <= dt_actif <= float(dts[-1]):
+        fig.add_vline(
+            x=dt_actif,
+            line_dash="dot",
+            line_color="#475569",
+            annotation_text=f"ΔT actuel ({dt_actif:+.1f} °C)",
+            annotation_position="top left",
+        )
     fig.update_layout(
-        title="Comparaison spectrale directe : Silice (SiO₂) vs Polymère (PMMA)",
-        xaxis_title="Longueur d'onde λ (nm)",
-        yaxis_title=ylab,
+        title="Effet d'un écart de température ΔT sur la déformation mesurée",
+        xaxis_title="Écart de température ΔT = T - T0 (°C)",
+        yaxis_title="Déformation mesurée (µε)",
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         hovermode="x unified",
-        height=460,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
+        height=420,
+    )
+    return fig
+
+
+_METHODES_DESCRIPTIF: dict[str, tuple[str, str, str, str]] = {
+    "Maximum brut": (
+        "Pixel le plus haut",
+        "Prend directement la position du pixel maximal (pas ~38 pm)",
+        "#64748b",
+        "dot",
+    ),
+    "Interpolation parabolique": (
+        "Parabole sur 3 pixels",
+        "Ajuste une parabole sur le pixel maximal et ses deux voisins",
+        "#d97706",
+        "dash",
+    ),
+    "Centroïde pondéré": (
+        "Centroïde du sommet",
+        "Moyenne pondérée des pixels au-dessus de la moitié du pic",
+        "#15803d",
+        "dashdot",
+    ),
+    "Ajustement Gaussien (lmfit)": (
+        "Ajustement gaussien",
+        "Ajuste une cloche gaussienne sur l'ensemble du pic",
+        "#b91c1c",
+        "solid",
+    ),
+}
+
+
+def tableau_comparaison_methodes(resultat: ResultatBanc) -> pd.DataFrame:
+    """Construit un tableau lisible centré uniquement sur le repérage du pic et l'écart en µε."""
+    lignes: list[dict[str, str]] = []
+    eps_app = float(resultat.eps_vraie_ue)
+    for algo, mes in resultat.mesures_par_methode.items():
+        nom_court, principe, _, _ = _METHODES_DESCRIPTIF.get(algo, (algo, "", "#111827", "solid"))
+        eps_u = mes.epsilon_comp if mes.epsilon_comp is not None else mes.epsilon_brute
+        lignes.append(
+            {
+                "Méthode": nom_court,
+                "Principe de calcul": principe,
+                "Pic repéré (nm)": _val_u(mes.lambda_capteur_nm, 4),
+                "Décalage (pm)": f"{mes.delta_lambda_pm:+.1f}" if np.isfinite(mes.delta_lambda_pm) else "—",
+                "Déformation mesurée (µε)": _val_u(eps_u, 1),
+                "Incertitude-type (µε)": _inc_u(eps_u, 1),
+                "Écart à ε appliquée (µε)": (
+                    f"{mes.erreur_abs_ue:+.1f}" if np.isfinite(mes.erreur_abs_ue) else "—"
+                ),
+            }
+        )
+    if not lignes:
+        return pd.DataFrame(
+            [{"Méthode": "Aucune", "Déformation appliquée (µε)": f"{eps_app:.1f}"}]
+        )
+    return pd.DataFrame(lignes)
+
+
+def figure_comparaison_methodes_plotly(resultat: ResultatBanc) -> Any:
+    """Montre les pixels autour du pic en µW et l'écart de déformation des quatre méthodes."""
+    if not PLOTLY_DISPONIBLE:
+        return None
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        subplot_titles=(
+            "Pixels du spectromètre autour du pic capteur",
+            "Écart absolu |ε_mesurée - ε_appliquée| (µε)",
+        ),
+    )
+
+    lam_pix = resultat.apres.mesure.lambda_pixels_nm
+    p_uw = resultat.apres.mesure.puissance_pixel_w * 1e6
+    lam_ref_zoom = float(resultat.mesures.lambda_capteur_nm.nominal_value)
+    if not np.isfinite(lam_ref_zoom):
+        lam_ref_zoom = float(resultat.config.fbg_capteur.lambda_b0_nm)
+
+    masque_zoom = (lam_pix >= lam_ref_zoom - 0.55) & (lam_pix <= lam_ref_zoom + 0.55)
+    if np.any(masque_zoom):
+        fig.add_trace(
+            go.Scatter(
+                x=lam_pix[masque_zoom],
+                y=p_uw[masque_zoom],
+                mode="lines+markers",
+                name="Échantillons par pixel (µW)",
+                line=dict(color="#1f2937", width=1.6, dash="dot"),
+                marker=dict(symbol="circle", size=6, color="#1f2937"),
+            ),
+            row=1,
+            col=1,
+        )
+
+    noms_bar: list[str] = []
+    errs_bar: list[float] = []
+    cols_bar: list[str] = []
+    for algo, mes in resultat.mesures_par_methode.items():
+        nom_court, _, col, dash = _METHODES_DESCRIPTIF.get(algo, (algo, "", "#111827", "solid"))
+        lam_m = float(mes.lambda_capteur_nm.nominal_value)
+        if np.isfinite(lam_m):
+            fig.add_vline(
+                x=lam_m,
+                line_dash=dash,
+                line_color=col,
+                line_width=2.0,
+                row=1,
+                col=1,
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="lines",
+                    name=f"{nom_court} ({lam_m:.4f} nm)",
+                    line=dict(color=col, width=2.2, dash=dash),
+                ),
+                row=1,
+                col=1,
+            )
+        noms_bar.append(nom_court)
+        errs_bar.append(abs(float(mes.erreur_abs_ue)) if np.isfinite(mes.erreur_abs_ue) else 0.0)
+        cols_bar.append(col)
+
+    fig.add_trace(
+        go.Bar(
+            x=noms_bar,
+            y=errs_bar,
+            name="Écart absolu (µε)",
+            marker=dict(color=cols_bar, line=dict(color="#111827", width=1.0)),
+            showlegend=False,
+        ),
+        row=1,
+        col=2,
+    )
+
+    fig.update_xaxes(title_text="Longueur d'onde λ (nm)", row=1, col=1)
+    fig.update_yaxes(title_text="Puissance optique par pixel (µW)", row=1, col=1)
+    fig.update_xaxes(title_text="Méthode de repérage", row=1, col=2)
+    fig.update_yaxes(title_text="Écart absolu (µε)", row=1, col=2)
+    fig.update_layout(
+        title="Influence de la méthode de repérage du pic sur l'erreur en déformation",
+        template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.08, xanchor="right", x=1.0),
+        height=430,
     )
     return fig
 
@@ -836,7 +1098,7 @@ def figure_spectre_experimental_plotly(
                 y=spec_avant.adu[m_av],
                 mode="lines",
                 name="Spectre expérimental Avant",
-                line=dict(color="#0072B2", width=1.8, dash="dash"),
+                line=dict(color="#1d4ed8", width=1.9, dash="dash"),
             )
         )
     m_ap = spec_apres.masque_fenetre
@@ -846,16 +1108,16 @@ def figure_spectre_experimental_plotly(
             y=spec_apres.adu[m_ap],
             mode="lines",
             name="Spectre expérimental Après",
-            line=dict(color="#D55E00", width=2.2),
+            line=dict(color="#b91c1c", width=2.3, dash="solid"),
         )
     )
     lam_capt = float(res_demod.lambda_capteur_nm.nominal_value)
     if np.isfinite(lam_capt):
         fig.add_vline(
             x=lam_capt,
-            line_dash="dash",
-            line_color="#D55E00",
-            annotation_text=f"λ_B,capt = {lam_capt:.3f} nm",
+            line_dash="dot",
+            line_color="#b91c1c",
+            annotation_text=f"Capteur = {lam_capt:.3f} nm",
             annotation_position="top right",
         )
     if res_demod.lambda_ref_nm is not None:
@@ -863,16 +1125,17 @@ def figure_spectre_experimental_plotly(
         if np.isfinite(lam_ref):
             fig.add_vline(
                 x=lam_ref,
-                line_dash="dash",
-                line_color="#009E73",
-                annotation_text=f"λ_B,réf = {lam_ref:.3f} nm",
+                line_dash="dashdot",
+                line_color="#15803d",
+                annotation_text=f"Référence T = {lam_ref:.3f} nm",
                 annotation_position="top left",
             )
     fig.update_layout(
-        title="Analyse du spectre expérimental importé",
+        title="Spectres expérimentaux importés",
         xaxis_title="Longueur d'onde λ (nm)",
-        yaxis_title="Signal mesuré (ADU ou u.a.)",
+        yaxis_title="Signal brut du spectromètre (coups)",
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         hovermode="x unified",
         height=440,
     )
@@ -883,7 +1146,7 @@ def figures_etalonnage_plotly(
     df: pd.DataFrame,
     methode_active: str,
 ) -> tuple[Any, Any, Any]:
-    """Construit les 3 figures d'étalonnage, linéarité et erreur des 4 algorithmes."""
+    """Construit les figures d'étalonnage, de linéarité et d'erreur des quatre méthodes."""
     if not PLOTLY_DISPONIBLE:
         return None, None, None
 
@@ -891,18 +1154,22 @@ def figures_etalonnage_plotly(
 
     fig_calib = go.Figure()
     fig_lin = go.Figure()
-    couleurs_mat = {"Silice": "#0072B2", "PMMA": "#D55E00"}
+    styles_mat = {
+        "Silice": ("#1d4ed8", "solid", "circle"),
+        "PMMA": ("#b91c1c", "dash", "square"),
+    }
     a_incert = "Incertitude u_ε (µε)" in df_act.columns
     for mat in df_act["Matériau"].unique():
         sub = df_act[df_act["Matériau"] == mat].sort_values("ε_vraie (µε)")
-        col = couleurs_mat.get(str(mat), "#0f172a")
+        col, dash, sym = styles_mat.get(str(mat), ("#111827", "solid", "circle"))
         fig_calib.add_trace(
             go.Scatter(
                 x=sub["ε_vraie (µε)"],
                 y=sub["Δλ_B (pm)"],
                 mode="lines+markers",
                 name=str(mat),
-                line=dict(color=col, width=2.2),
+                line=dict(color=col, width=2.0, dash=dash),
+                marker=dict(symbol=sym, size=6),
             )
         )
         err_kw: dict[str, Any] = {}
@@ -919,7 +1186,8 @@ def figures_etalonnage_plotly(
                 y=sub["ε_mesurée (µε)"],
                 mode="lines+markers",
                 name=f"Mesurée ({mat})",
-                line=dict(color=col, width=2.2),
+                line=dict(color=col, width=2.0, dash=dash),
+                marker=dict(symbol=sym, size=6),
                 **err_kw,
             )
         )
@@ -931,52 +1199,56 @@ def figures_etalonnage_plotly(
             x=[eps_min, eps_max],
             y=[eps_min, eps_max],
             mode="lines",
-            name="Idéale y = x",
-            line=dict(color="#64748b", dash="dash"),
+            name="Droite y = x",
+            line=dict(color="#64748b", dash="dot"),
         )
     )
 
     fig_calib.update_layout(
-        title=f"Courbe d'étalonnage Δλ_B(ε_vraie) — {methode_active}",
-        xaxis_title="Déformation vraie ε_vraie (µε)",
+        title=f"Droite d'étalonnage Δλ_B(ε) : {methode_active}",
+        xaxis_title="Déformation appliquée ε (µε)",
         yaxis_title="Décalage spectral Δλ_B (pm)",
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         height=390,
     )
     fig_lin.update_layout(
-        title=f"Courbe de linéarité ε_mesurée ± u_GUM vs ε_vraie — {methode_active}",
-        xaxis_title="Déformation vraie ε_vraie (µε)",
+        title=f"Linéarité ε_mesurée ± u_GUM selon ε appliquée : {methode_active}",
+        xaxis_title="Déformation appliquée ε (µε)",
         yaxis_title="Déformation mesurée ε_mes (µε)",
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         height=390,
     )
 
-    # Erreur résiduelle des 4 algorithmes (palette Okabe-Ito daltonien-compatible)
     mat_cible = "Silice" if "Silice" in df["Matériau"].values else str(df["Matériau"].iloc[0])
     df_m = df[df["Matériau"] == mat_cible]
     fig_err = go.Figure()
-    palette_algo = {
-        "Maximum brut": "#64748b",
-        "Interpolation parabolique": "#E69F00",
-        "Centroïde pondéré": "#009E73",
-        "Ajustement Gaussien (lmfit)": "#D55E00",
+    styles_algo = {
+        "Maximum brut": ("#64748b", "dot", "x"),
+        "Interpolation parabolique": ("#d97706", "dash", "triangle-up"),
+        "Centroïde pondéré": ("#15803d", "dashdot", "diamond"),
+        "Ajustement Gaussien (lmfit)": ("#b91c1c", "solid", "circle"),
     }
     for algo in df_m["Algorithme"].unique():
         sub = df_m[df_m["Algorithme"] == algo].sort_values("ε_vraie (µε)")
+        col, dash, sym = styles_algo.get(str(algo), ("#334155", "solid", "circle"))
         fig_err.add_trace(
             go.Scatter(
                 x=sub["ε_vraie (µε)"],
                 y=sub["Erreur absolue (µε)"],
                 mode="lines+markers",
                 name=str(algo),
-                line=dict(color=palette_algo.get(str(algo), "#334155"), width=2.0),
+                line=dict(color=col, width=2.0, dash=dash),
+                marker=dict(symbol=sym, size=6),
             )
         )
     fig_err.update_layout(
-        title=f"Comparaison des erreurs résiduelles |ε_mes - ε_vraie| ({mat_cible})",
-        xaxis_title="Déformation vraie ε_vraie (µε)",
-        yaxis_title="Erreur absolue (µε)",
+        title=f"Écart absolu |ε_mesurée - ε_appliquée| ({mat_cible})",
+        xaxis_title="Déformation appliquée ε (µε)",
+        yaxis_title="Écart absolu (µε)",
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         height=410,
     )
     return fig_calib, fig_lin, fig_err
@@ -1030,7 +1302,7 @@ def figure_bilan_plotly(
             x=etapes,
             y=y_circ,
             name="Circulateur 3 ports",
-            marker_color="#0072B2",
+            marker=dict(color="#e5e7eb", line=dict(color="#111827", width=1.0), pattern=dict(shape="/")),
         )
     )
     fig.add_trace(
@@ -1038,7 +1310,7 @@ def figure_bilan_plotly(
             x=etapes,
             y=y_c50,
             name="Coupleur 50/50",
-            marker_color="#D55E00",
+            marker=dict(color="#4b5563", line=dict(color="#111827", width=1.0)),
         )
     )
     fig.update_layout(
@@ -1047,6 +1319,7 @@ def figure_bilan_plotly(
         yaxis_title="Puissance optique (dBm)",
         barmode="group",
         template="plotly_white",
+        font=dict(family="Times New Roman, DejaVu Serif, serif", color="#111827"),
         height=450,
     )
     return fig
@@ -1068,32 +1341,32 @@ def figure_spectres_mpl(
     x_ap, y_ap, _ = _extraire_ordonnees(resultat.apres, echelle, mode)
 
     fig, ax = plt.subplots(figsize=(8.8, 4.8), dpi=300)
-    ax.plot(x_av, y_av, color="#1d4ed8", linewidth=1.6, label="Avant contrainte (référence)")
-    ax.plot(x_ap, y_ap, color="#dc2626", linewidth=1.6, label="Après contrainte (mesuré)")
+    ax.plot(x_av, y_av, color="#6b7280", linestyle="--", linewidth=1.4, label="Avant contrainte (référence)")
+    ax.plot(x_ap, y_ap, color="#111827", linestyle="-", linewidth=1.7, label="Après contrainte (mesuré)")
 
     if superposer_ideal:
         x_id_av, y_id_av = _extraire_ideal(resultat.avant, echelle, float(x_av[0]), float(x_av[-1]))
         x_id_ap, y_id_ap = _extraire_ideal(resultat.apres, echelle, float(x_ap[0]), float(x_ap[-1]))
-        ax.plot(x_id_av, y_id_av, ":", color="#60a5fa", linewidth=1.1, label="Idéal optique Avant")
-        ax.plot(x_id_ap, y_id_ap, ":", color="#f87171", linewidth=1.1, label="Idéal optique Après")
+        ax.plot(x_id_av, y_id_av, ":", color="#9ca3af", linewidth=1.1, label="Idéal optique Avant")
+        ax.plot(x_id_ap, y_id_ap, ":", color="#374151", linewidth=1.1, label="Idéal optique Après")
 
     lam_capt = float(resultat.mesures.lambda_capteur_nm.nominal_value)
     if np.isfinite(lam_capt):
-        ax.axvline(lam_capt, color="#dc2626", linestyle="--", linewidth=1.0, label=f"λ_B,capt = {lam_capt:.3f} nm")
+        ax.axvline(lam_capt, color="#111827", linestyle=":", linewidth=1.0, label=f"λ_B,capt = {lam_capt:.3f} nm")
     if resultat.mesures.lambda_ref_nm is not None:
         lam_ref = float(resultat.mesures.lambda_ref_nm.nominal_value)
         if np.isfinite(lam_ref):
-            ax.axvline(lam_ref, color="#059669", linestyle="--", linewidth=1.0, label=f"λ_B,réf = {lam_ref:.3f} nm")
+            ax.axvline(lam_ref, color="#4b5563", linestyle="-.", linewidth=1.0, label=f"λ_B,réf = {lam_ref:.3f} nm")
 
     ax.set_title(
-        f"Spectres du banc optique FBG ({mode} — {resultat.constantes_materiau.nom})",
-        fontsize=11,
-        fontweight="bold",
+        f"Spectres du banc optique FBG ({mode}, {resultat.constantes_materiau.nom})",
+        fontsize=10.5,
+        fontfamily="serif",
     )
-    ax.set_xlabel("Longueur d'onde λ (nm)", fontsize=10)
-    ax.set_ylabel(ylab, fontsize=10)
-    ax.grid(True, which="both", linestyle=":", linewidth=0.6, alpha=0.7)
-    ax.legend(fontsize=8.5, loc="best")
+    ax.set_xlabel("Longueur d'onde λ (nm)", fontsize=9.5, fontfamily="serif")
+    ax.set_ylabel(ylab, fontsize=9.5, fontfamily="serif")
+    ax.grid(True, which="both", linestyle=":", linewidth=0.6, color="#cbd5e1")
+    ax.legend(fontsize=8.0, loc="best")
     fig.tight_layout()
     return fig
 
@@ -1109,14 +1382,31 @@ def figure_bilan_mpl(
     largeur = 0.38
 
     fig, ax = plt.subplots(figsize=(9.5, 4.8), dpi=300)
-    ax.bar(x - largeur / 2, y_circ, width=largeur, color="#0072B2", label="Circulateur 3 ports")
-    ax.bar(x + largeur / 2, y_c50, width=largeur, color="#D55E00", label="Coupleur 50/50")
+    ax.bar(
+        x - largeur / 2,
+        y_circ,
+        width=largeur,
+        facecolor="white",
+        edgecolor="#111827",
+        hatch="///",
+        linewidth=0.8,
+        label="Circulateur 3 ports",
+    )
+    ax.bar(
+        x + largeur / 2,
+        y_c50,
+        width=largeur,
+        facecolor="#4b5563",
+        edgecolor="#111827",
+        linewidth=0.8,
+        label="Coupleur 50/50",
+    )
     ax.set_xticks(x)
-    ax.set_xticklabels(etapes, rotation=28, ha="right", fontsize=8)
-    ax.set_ylabel("Puissance optique (dBm)", fontsize=10)
-    ax.set_title("Bilan de puissance : Circulateur 3 ports vs Coupleur 50/50", fontsize=11, fontweight="bold")
-    ax.grid(True, axis="y", linestyle=":", linewidth=0.6, alpha=0.7)
-    ax.legend(fontsize=9)
+    ax.set_xticklabels(etapes, rotation=28, ha="right", fontsize=8, fontfamily="serif")
+    ax.set_ylabel("Puissance optique (dBm)", fontsize=9.5, fontfamily="serif")
+    ax.set_title("Bilan de puissance : Circulateur 3 ports vs Coupleur 50/50", fontsize=10.5, fontfamily="serif")
+    ax.grid(True, axis="y", linestyle=":", linewidth=0.6, color="#cbd5e1")
+    ax.legend(fontsize=8.5)
     fig.tight_layout()
     return fig
 

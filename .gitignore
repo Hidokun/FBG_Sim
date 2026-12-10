@@ -12,3 +12,8 @@ build/
 .streamlit/secrets.toml
 .DS_Store
 Thumbs.db
+*.png
+*.svg
+*.pdf
+*.zip
+.agents/

@@ -1,9 +1,8 @@
-"""Application interactive Streamlit du banc optique à capteurs FBG (750–900 nm).
+"""Interface Streamlit du simulateur de banc optique à capteurs FBG (750-900 nm).
 
-Interface scientifique 100 % en français conçue selon les bonnes pratiques
-d'ergonomie (divulgation progressive des réglages, cartes KPI aérées, schéma
-synoptique 100 % paramétré sans valeurs nominales figées, référentiel unifié
-de 35 paramètres comparables entre toutes les configurations et mesures réelles).
+Outil interactif de dimensionnement et de dépouillement associé au rapport
+ENSIL-ENSCI : démarrage sur la configuration retenue C1, accès direct aux
+cas C1 à C6b du rapport, unités physiques usuelles et explications intégrées.
 """
 
 from __future__ import annotations
@@ -18,18 +17,18 @@ RACINE_PKG = Path(__file__).resolve().parent
 if str(RACINE_PKG) not in sys.path:
     sys.path.insert(0, str(RACINE_PKG))
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
-# Premier appel Streamlit obligatoire
 st.set_page_config(
-    page_title="Simulateur de banc FBG 750–900 nm",
-    page_icon="🔬",
+    page_title="FBG_sim : simulateur de banc FBG (750-900 nm)",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-from core.mechanics import proprietes_barreau
+from core.materials import constantes
+from core.mechanics import calculer_etat_mecanique, proprietes_barreau
 from core.types import (
     ConfigBanc,
     ConfigDemodulation,
@@ -41,6 +40,7 @@ from core.types import (
     ConfigSpectrometre,
     ConfigThermique,
     EchelleSpectre,
+    G_M_S2,
     Materiau,
     MateriauBarreau,
     MethodeDemodulation,
@@ -68,7 +68,6 @@ from reporting.exports import (
     PLOTLY_DISPONIBLE,
     _extraire_ordonnees,
     _puissance_etape_valeurs,
-    construire_exports,
     construire_exports_tabulaires,
     construire_schema_dot,
     construire_tableau_comparatif_unifie,
@@ -79,22 +78,37 @@ from reporting.exports import (
     figure_bilan_mpl,
     figure_bilan_plotly,
     figure_comparaison_materiaux_plotly,
+    figure_comparaison_methodes_plotly,
     figure_comparaison_spectres_multiples_plotly,
+    figure_derive_thermique_comparative_plotly,
     figure_spectre_experimental_plotly,
     figure_spectres_mpl,
     figure_spectres_plotly,
     figures_etalonnage_plotly,
+    filtrer_parametres_synthese,
     tableau_bilan_puissance,
     tableau_comparaison_materiaux,
+    tableau_comparaison_methodes,
+)
+from reporting.figures_rapport import (
+    CATALOGUE_FIGURES_MANUSCRIT,
+    config_nominale_c1,
+    construire_archive_figures_manuscrit,
+    rendre_figure_manuscrit,
 )
 
 # ---------------------------------------------------------------------------
-# Valeurs initiales & Scénarios pédagogiques prêts à l'emploi
+# Paramètres initiaux (Configuration C1) et cas d'étude C1 à C6b du rapport
 # ---------------------------------------------------------------------------
 
+_MASSE_C1_KG: float = round(
+    (1000e-6 * 69e9 * 0.020 * (0.003**2)) / (6.0 * G_M_S2 * 0.120),
+    4,
+)
+
 _DEFAUTS_WIDGETS: dict[str, Any] = {
-    "topo_fibre": "Silice (SiO₂)",
-    "topo_archi": "Réflexion — Circulateur 3 ports",
+    "topo_fibre": "Silice (SiO2)",
+    "topo_archi": "Coupleur 50/50 en réflexion",
     "topo_modele_pmma": "Sultanova",
     "topo_e_pmma": 1.0,
     "topo_dndt_pmma": -130.0,
@@ -133,7 +147,7 @@ _DEFAUTS_WIDGETS: dict[str, Any] = {
     "therm_t0": 20.0,
     "therm_tc": 20.0,
     "meca_active": True,
-    "meca_methode": "Déformation directe",
+    "meca_methode": "Flexion 4 points / 2 appuis",
     "meca_collage_pct": 100,
     "meca_eps_direct_val": 1000.0,
     "meca_eps_slider": 1000.0,
@@ -144,10 +158,12 @@ _DEFAUTS_WIDGETS: dict[str, Any] = {
     "meca_flex_mat": "Aluminium",
     "meca_flex_e": 69.0,
     "meca_flex_nu": 0.33,
-    "meca_flex_b": 30.0,
-    "meca_flex_h": 4.0,
-    "meca_flex_a": 100.0,
-    "meca_flex_m": 1.0,
+    "meca_flex_b": 20.0,
+    "meca_flex_h": 3.0,
+    "meca_flex_a": 120.0,
+    "meca_flex_m": 1.8,
+    "meca_flex_m_fine": _MASSE_C1_KG,
+    "meca_flex_m_val": _MASSE_C1_KG,
     "meca_cant_mat": "Aluminium",
     "meca_cant_e": 69.0,
     "meca_cant_nu": 0.33,
@@ -171,37 +187,57 @@ _DEFAUTS_WIDGETS: dict[str, Any] = {
 }
 
 _SCENARIOS: dict[str, dict[str, Any]] = {
-    "Mesure standard (Silice, Réflexion compensée)": {},
-    "Dérive thermique (+15 °C sans référence T)": {
-        "therm_ref_on": False,
-        "therm_tc": 35.0,
-        "meca_eps_direct_val": 1000.0,
-        "meca_eps_slider": 1000.0,
-        "meca_eps_fine": 1000.0,
+    "C1 : montage retenu (silice, coupleur 50/50, flexion 4 points)": {},
+    "C2 : réflexion avec circulateur 3 ports": {
+        "topo_archi": "Circulateur 3 ports en réflexion",
     },
-    "Poutre Cantilever (gradient & chirp spectral)": {
-        "meca_methode": "Poutre encastrée-libre (Cantilever)",
-        "fbg_lg": 25.0,
-        "meca_cant_x0": 20.0,
-        "meca_cant_delta": 22.0,
+    "C3 : transmission à 10 ms (saturation du détecteur)": {
+        "topo_archi": "Transmission directe",
+        "spec_tint": 10.0,
     },
-    "Polymère PMMA grande déformation (8 000 µε)": {
-        "topo_fibre": "Polymère (PMMA)",
-        "meca_eps_direct_val": 8000.0,
-        "meca_eps_slider": 8000.0,
-        "meca_eps_fine": 8000.0,
-        "spec_span": 40.0,
-    },
-    "Transmission directe (1 ms sans saturation)": {
+    "C4 : transmission à 1 ms (sans saturation)": {
         "topo_archi": "Transmission directe",
         "spec_tint": 1.0,
-        "sled_derive": 15.0,
     },
+    "C5 : fibre polymère PMMA au même point de charge": {
+        "topo_fibre": "Polymère (PMMA)",
+    },
+    "C6 : échauffement +5 °C sans réseau de référence": {
+        "therm_ref_on": False,
+        "therm_tc": 25.0,
+    },
+    "C6b : échauffement +5 °C avec réseau de référence": {
+        "therm_ref_on": True,
+        "therm_tc": 25.0,
+    },
+    "Poutre encastrée-libre : effet d'un gradient (chirp)": {
+        "meca_methode": "Poutre encastrée-libre (Cantilever)",
+        "fbg_lg": 15.0,
+        "meca_cant_b": 30.0,
+        "meca_cant_l": 90.0,
+        "meca_cant_h": 4.0,
+        "meca_cant_x0": 25.0,
+        "meca_cant_delta": 1.2,
+    },
+}
+
+_LABELS_METHODE_PIC: dict[str, str] = {
+    "Ajustement Gaussien (lmfit)": "Ajustement gaussien (courbe sur tout le pic)",
+    "Centroïde pondéré": "Centroïde (moyenne pondérée du sommet)",
+    "Interpolation parabolique": "Parabole sur 3 pixels",
+    "Maximum brut": "Pixel le plus haut (sans interpolation)",
+}
+
+_LABELS_ECHELLE: dict[str, str] = {
+    "Puissance optique (mW)": "Puissance optique par pixel (mW)",
+    "Puissance normalisée": "Puissance normalisée (sans unité)",
+    "DSP (dBm/nm)": "Densité spectrale de puissance (dBm/nm)",
+    "Coups CCD (ADU)": "Signal du convertisseur 16 bits (coups)",
 }
 
 
 def _init_session_state() -> None:
-    """Initialise de manière idempotente tous les états de session Streamlit."""
+    """Initialise les états de session Streamlit sans écraser les saisies."""
     for cle, val in _DEFAUTS_WIDGETS.items():
         if cle not in st.session_state:
             st.session_state[cle] = val
@@ -211,7 +247,7 @@ def _init_session_state() -> None:
         "exp_exemple_avant": None,
         "exp_exemple_apres": None,
         "configs_epinglees": {},
-        "scenario_choisi": "Mesure standard (Silice, Réflexion compensée)",
+        "scenario_choisi": "C1 : montage retenu (silice, coupleur 50/50, flexion 4 points)",
     }
     for cle, val in extras.items():
         if cle not in st.session_state:
@@ -219,7 +255,7 @@ def _init_session_state() -> None:
 
 
 def _appliquer_scenario() -> None:
-    """Charge un scénario type dans ``st.session_state`` avant le rendu des widgets."""
+    """Applique immédiatement le cas d'étude sélectionné."""
     nom = str(st.session_state.get("scenario_choisi", ""))
     for cle, val in _DEFAUTS_WIDGETS.items():
         st.session_state[cle] = val
@@ -228,24 +264,38 @@ def _appliquer_scenario() -> None:
 
 
 def _reinitialiser_reglages() -> None:
-    """Rétablit tous les paramètres à leurs valeurs initiales par défaut."""
+    """Rétablit tous les paramètres sur la configuration C1."""
     for cle, val in _DEFAUTS_WIDGETS.items():
         st.session_state[cle] = val
-    st.session_state["scenario_choisi"] = "Mesure standard (Silice, Réflexion compensée)"
+    st.session_state["scenario_choisi"] = "C1 : montage retenu (silice, coupleur 50/50, flexion 4 points)"
 
 
 def _sync_depuis_slider() -> None:
-    """Synchronise la saisie fine avec la valeur du curseur de déformation."""
+    """Synchronise la saisie numérique de déformation avec le curseur."""
     val = float(st.session_state["meca_eps_slider"])
     st.session_state["meca_eps_fine"] = val
     st.session_state["meca_eps_direct_val"] = val
 
 
 def _sync_depuis_fine() -> None:
-    """Synchronise le curseur avec la saisie numérique fine (traction et compression)."""
+    """Synchronise le curseur de déformation avec la saisie numérique."""
     val = float(st.session_state["meca_eps_fine"])
     st.session_state["meca_eps_direct_val"] = val
     st.session_state["meca_eps_slider"] = max(-25000.0, min(val, 25000.0))
+
+
+def _sync_masse_depuis_slider() -> None:
+    """Synchronise la masse avec le curseur de flexion au pas de 0,1 kg."""
+    val = float(st.session_state["meca_flex_m"])
+    st.session_state["meca_flex_m_val"] = val
+    st.session_state["meca_flex_m_fine"] = val
+
+
+def _sync_masse_depuis_fine() -> None:
+    """Synchronise le curseur avec la valeur numérique de masse (ex. 1,7584 kg)."""
+    val = float(st.session_state["meca_flex_m_fine"])
+    st.session_state["meca_flex_m_val"] = val
+    st.session_state["meca_flex_m"] = max(-5.0, min(round(val, 1), 5.0))
 
 
 @st.cache_data(show_spinner=False)
@@ -256,73 +306,105 @@ def _executer_banc_cache(cfg_dict: dict[str, Any]) -> ResultatBanc:
 
 @st.cache_data(show_spinner=False)
 def _comparer_routages_cache(cfg_dict: dict[str, Any]) -> tuple[list[Any], list[Any]]:
-    """Compare en cache Circulateur 3 ports vs Coupleur 50/50."""
+    """Compare en cache Circulateur 3 ports et Coupleur 50/50."""
     return comparer_routages_bilan(ConfigBanc.depuis_dict(cfg_dict))
 
 
 @st.cache_data(show_spinner=False)
+def _calculer_derive_thermique_comparative_cache(
+    cfg_base_dict: dict[str, Any],
+) -> tuple[list[float], list[float], list[float], list[float], list[float], float]:
+    """Calcule la dérive thermique comparée Silice vs PMMA (avec/sans référence)."""
+    cfg_base = ConfigBanc.depuis_dict(cfg_base_dict)
+    dts = np.linspace(-5.0, 15.0, 9)
+    t0 = float(cfg_base.thermique.t0_c)
+    cfg_sil = replace(cfg_base, materiau=ConfigMateriau(nom="Silice", utiliser_bibliotheque=True))
+    cfg_pmm = replace(cfg_base, materiau=ConfigMateriau(nom="PMMA", utiliser_bibliotheque=True))
+
+    sil_avec, sil_sans, pm_avec, pm_sans = [], [], [], []
+    eps_cible = 1000.0
+    for dt in dts:
+        t_c = t0 + float(dt)
+        r_sa = executer_banc(replace(cfg_sil, thermique=ConfigThermique(t0_c=t0, t_c=t_c, ref_temp_active=True)))
+        r_ss = executer_banc(replace(cfg_sil, thermique=ConfigThermique(t0_c=t0, t_c=t_c, ref_temp_active=False)))
+        r_pa = executer_banc(replace(cfg_pmm, thermique=ConfigThermique(t0_c=t0, t_c=t_c, ref_temp_active=True)))
+        r_ps = executer_banc(replace(cfg_pmm, thermique=ConfigThermique(t0_c=t0, t_c=t_c, ref_temp_active=False)))
+        eps_cible = float(r_sa.eps_vraie_ue)
+        sil_avec.append(float(r_sa.mesures.epsilon_comp.nominal_value) if r_sa.mesures.epsilon_comp is not None else np.nan)
+        sil_sans.append(float(r_ss.mesures.epsilon_brute.nominal_value))
+        pm_avec.append(float(r_pa.mesures.epsilon_comp.nominal_value) if r_pa.mesures.epsilon_comp is not None else np.nan)
+        pm_sans.append(float(r_ps.mesures.epsilon_brute.nominal_value))
+    return [float(x) for x in dts], sil_avec, sil_sans, pm_avec, pm_sans, eps_cible
+
+
+@st.cache_data(show_spinner=False)
 def _generer_exports_hd_cache(cfg_dict: dict[str, Any]) -> dict[str, bytes]:
-    """Génère en cache les figures haute résolution PNG 300 DPI et SVG."""
+    """Génère en cache les exports haute résolution de la configuration active."""
+    from reporting.exports import construire_exports
+
     cfg = ConfigBanc.depuis_dict(cfg_dict)
     res = executer_banc(cfg)
     b_circ, b_c50 = comparer_routages_bilan(cfg)
     return construire_exports(res, bilan_circ=b_circ, bilan_c5050=b_c50)
 
 
-def _construire_config_depuis_sidebar() -> ConfigBanc:
-    """Construit la configuration immuable via une barre latérale à divulgation progressive."""
-    with st.sidebar:
-        st.title("Banc Optique FBG")
-        st.caption("Configuration complète (750–900 nm) — tous paramètres éditables")
+@st.cache_data(show_spinner=False)
+def _rendre_fig_manuscrit_cache(cle_fig: str, cfg_dict: dict[str, Any]) -> tuple[bytes, bytes]:
+    """Génère en cache une figure du rapport ou de l'annexe B (PNG 300 DPI et SVG)."""
+    return rendre_figure_manuscrit(cle_fig, ConfigBanc.depuis_dict(cfg_dict))
 
-        # ── Préréglages & Réinitialisation rapide ────────────────────────────
+
+@st.cache_data(show_spinner=False)
+def _construire_zip_figures_cache(cfg_dict: dict[str, Any]) -> bytes:
+    """Construit en cache l'archive ZIP des six figures du rapport et de l'annexe B."""
+    return construire_archive_figures_manuscrit(ConfigBanc.depuis_dict(cfg_dict))
+
+
+def _construire_config_depuis_sidebar() -> ConfigBanc:
+    """Construit la configuration courante à partir des réglages de la barre latérale."""
+    with st.sidebar:
+        st.title("Banc optique FBG")
+        st.caption("Bande 750 à 900 nm (configuration C1 au démarrage)")
+
         st.selectbox(
-            "Scénario rapide de prise en main",
+            "Cas d'étude prédéfini",
             list(_SCENARIOS.keys()),
             key="scenario_choisi",
-            help="Prépare un montage pédagogique typique en un clic.",
+            on_change=_appliquer_scenario,
+            help="Charge les paramètres d'une des configurations C1 à C6b comparées dans le rapport.",
         )
-        c_sc1, c_sc2 = st.columns(2)
-        with c_sc1:
-            st.button(
-                "Charger",
-                on_click=_appliquer_scenario,
-                width="stretch",
-                key="btn_charger_scenario",
-            )
-        with c_sc2:
-            st.button(
-                "↺ Défaut",
-                on_click=_reinitialiser_reglages,
-                width="stretch",
-                key="btn_reset_defaut",
-            )
+        st.button(
+            "Réinitialiser sur C1",
+            on_click=_reinitialiser_reglages,
+            width="stretch",
+            key="btn_reset_defaut",
+        )
 
         st.divider()
-        st.subheader("1. Réglages essentiels")
+        st.subheader("1. Paramètres principaux")
 
         lib_mat = st.selectbox(
             "Matériau de la fibre",
-            ["Silice (SiO₂)", "Polymère (PMMA)"],
+            ["Silice (SiO2)", "Polymère (PMMA)"],
             key="topo_fibre",
-            help="La silice est rigide et précise ; le PMMA supporte de très grandes déformations mais est sensible à la température.",
+            help="La silice offre une bonne tenue mécanique ; le PMMA supporte plus d'allongement mais dérive fortement en température.",
         )
         materiau_nom: Materiau = "Silice" if lib_mat.startswith("Silice") else "PMMA"
 
         archi = st.selectbox(
             "Architecture optique du banc",
             [
-                "Réflexion — Circulateur 3 ports",
-                "Réflexion — Coupleur 50/50",
+                "Coupleur 50/50 en réflexion",
+                "Circulateur 3 ports en réflexion",
                 "Transmission directe",
             ],
             key="topo_archi",
-            help="Réflexion (pic réfléchi par le FBG) ou Transmission (creux dans le spectre source ; prévoir ~1 ms d'exposition).",
+            help="Réflexion (coupleur 50/50 retenu en C1 ou circulateur) ou Transmission directe (~1 ms requis).",
         )
         if archi == "Transmission directe":
             mode: ModeInterrogation = "Transmission"
             routage: RoutageOptique = "Circulateur 3 ports"
-        elif archi == "Réflexion — Coupleur 50/50":
+        elif archi == "Coupleur 50/50 en réflexion":
             mode = "Réflexion"
             routage = "Coupleur 50/50"
         else:
@@ -330,35 +412,35 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
             routage = "Circulateur 3 ports"
 
         ref_temp_active = st.toggle(
-            "FBG de référence thermique (2ᵉ FBG libre)",
+            "Réseau de référence en température (840 nm)",
             key="therm_ref_on",
-            help="Un second réseau FBG non contraint mesure la température pour compenser la dérive thermique du capteur.",
+            help="Second réseau laissé libre pour mesurer la température et corriger la dérive du capteur.",
         )
         t_c = st.slider(
-            "Température ambiante T (°C)",
+            "Température du banc T (°C)",
             0.0,
             70.0,
             step=0.5,
             key="therm_tc",
-            help="Température actuelle du banc autour de la température initiale T₀.",
+            help="Température d'essai autour de la température initiale T0.",
         )
 
         contrainte_active = st.toggle(
-            "Activer la sollicitation mécanique",
+            "Appliquer une charge mécanique",
             key="meca_active",
-            help="Active ou coupe l'effort appliqué au FBG capteur dans l'état « Après ».",
+            help="Active ou coupe la sollicitation mécanique dans l'état sous charge.",
         )
         methode_meca: MethodeMecanique = st.selectbox(
-            "Dispositif mécanique",
+            "Banc mécanique",
             [
+                "Flexion 4 points / 2 appuis",
                 "Déformation directe",
                 "Vis micrométrique",
-                "Flexion 4 points / 2 appuis",
                 "Poutre encastrée-libre (Cantilever)",
             ],
             disabled=not contrainte_active,
             key="meca_methode",
-            help="Choisissez comment la contrainte mécanique est appliquée à la fibre.",
+            help="Dispositif utilisé pour solliciter le barreau et la fibre.",
         )
 
         if methode_meca == "Déformation directe":
@@ -371,37 +453,41 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
                     st.session_state["meca_eps_fine"] = borne_s
                     st.session_state["meca_eps_direct_val"] = borne_s
             st.slider(
-                "Déformation imposée (µε, <0 = compression)",
+                "Déformation appliquée (µε, <0 = compression)",
                 -max_slider,
                 max_slider,
                 step=50.0,
                 disabled=not contrainte_active,
                 key="meca_eps_slider",
                 on_change=_sync_depuis_slider,
-                help="1 000 µε correspond à un allongement relatif de 0,1 % (1 mm/m).",
+                help="1 000 µε correspond à un allongement relatif de 0,1 %.",
             )
             eps_direct = float(st.session_state["meca_eps_fine"])
         elif methode_meca == "Vis micrométrique":
+            eps_direct = float(st.session_state["meca_eps_fine"])
             st.slider(
-                "Déplacement de la vis ΔL (mm, <0 = compression)",
+                "Déplacement de la vis ΔL (mm)",
                 -2.0,
                 2.0,
                 step=0.01,
                 disabled=not contrainte_active,
                 key="meca_vis_dl",
-                help="Allongement ou raccourcissement appliqué entre les deux mors espacés de L₀.",
+                help="Allongement entre les deux mors espacés de L0.",
             )
         elif methode_meca == "Flexion 4 points / 2 appuis":
+            eps_direct = float(st.session_state["meca_eps_fine"])
             st.slider(
-                "Masse suspendue par appui m (kg)",
+                "Masse par côté m (kg)",
                 -5.0,
                 5.0,
                 step=0.1,
                 disabled=not contrainte_active,
                 key="meca_flex_m",
-                help="Charge créant une déformation uniforme en flexion pure sur le barreau.",
+                on_change=_sync_masse_depuis_slider,
+                help="Réglage par pas de 0,1 kg (champ à 4 décimales disponible dans Géométrie mécanique, ex. 1,7584 kg pour 1 000 µε).",
             )
         else:
+            eps_direct = float(st.session_state["meca_eps_fine"])
             st.slider(
                 "Flèche en bout de poutre δ (mm)",
                 -30.0,
@@ -409,34 +495,34 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
                 step=0.5,
                 disabled=not contrainte_active,
                 key="meca_cant_delta",
-                help="Déplacement vertical en bout libre ; génère un gradient de contrainte (chirp).",
+                help="Déplacement vertical en bout libre créant un gradient le long du réseau.",
             )
 
         t_int_ms = st.slider(
-            "Temps d'exposition du capteur CCD (ms)",
+            "Temps d'intégration du spectromètre (ms)",
             1.0,
             100.0,
             step=0.5,
             key="spec_tint",
-            help="Durée d'intégration de la caméra CCD. Réduire vers ~1 ms en Transmission pour éviter la saturation.",
+            help="Durée de pose du capteur SR75C-G08 (10 ms en réflexion, ~1 ms en transmission).",
         )
         methode_demod: MethodeDemodulation = st.selectbox(
-            "Algorithme de lecture du pic",
+            "Méthode de repérage du pic",
             [
                 "Ajustement Gaussien (lmfit)",
                 "Centroïde pondéré",
                 "Interpolation parabolique",
                 "Maximum brut",
             ],
+            format_func=lambda k: _LABELS_METHODE_PIC.get(str(k), str(k)),
             key="demod_algo",
-            help="Ajustement d'une gaussienne sous-pixel (écart-type de répétabilité ~1 pm pour un pas pixel d'environ 40 pm).",
+            help="Comment l'algorithme détermine le sommet entre les pixels du spectromètre.",
         )
 
-        # ── Tier 2 : Paramétrage avancé par sous-système ─────────────────────
         st.divider()
-        st.subheader("2. Paramètres détaillés (mode avancé)")
+        st.subheader("2. Paramètres détaillés")
 
-        with st.expander("⚙️ Réseaux FBG & Fibre", expanded=False):
+        with st.expander("Réseaux FBG et fibre", expanded=False):
             lambda_b0 = st.slider("Longueur d'onde capteur λ_B0 (nm)", 760.0, 890.0, step=0.5, key="fbg_lb0")
             lambda_b_ref = st.slider(
                 "Longueur d'onde FBG de référence T (nm)",
@@ -446,18 +532,18 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
                 disabled=not ref_temp_active,
                 key="therm_lb_ref",
             )
-            t0_c = st.number_input("Température initiale de référence T₀ (°C)", -20.0, 50.0, step=1.0, key="therm_t0")
+            t0_c = st.number_input("Température initiale T0 (°C)", -20.0, 50.0, step=1.0, key="therm_t0")
             longueur_mm = st.slider("Longueur du réseau L_g (mm)", 2.0, 30.0, step=1.0, key="fbg_lg")
             dn_ac_e5 = st.slider("Modulation d'indice δn_ac (×10⁻⁵)", 1.0, 50.0, step=0.5, key="fbg_dnac")
             dn_dc_e5 = st.slider("Décalage moyen d'indice δn_dc (×10⁻⁵)", 0.0, 50.0, step=0.5, key="fbg_dndc")
-            eta_conf = st.slider("Confinement modal dans le cœur η", 0.30, 1.00, step=0.05, key="fbg_eta")
+            eta_conf = st.slider("Confinement modal dans le coeur η", 0.30, 1.00, step=0.05, key="fbg_eta")
             apodisation: ProfilApodisation = st.selectbox(
                 "Profil d'apodisation",
                 ["Uniforme", "Gaussienne", "Cosinus surélevé"],
                 key="fbg_apod",
             )
-            l_fibre_m = st.slider("Longueur totale de fibre de liaison (m)", 0.2, 20.0, step=0.2, key="fbg_lfib")
-            d_sep_m = st.number_input("Distance entre FBG de référence T et capteur (m)", 0.01, 10.0, step=0.05, key="opt_dsep")
+            l_fibre_m = st.slider("Longueur de fibre de liaison (m)", 0.2, 20.0, step=0.2, key="fbg_lfib")
+            d_sep_m = st.number_input("Distance entre référence T et capteur (m)", 0.01, 10.0, step=0.05, key="opt_dsep")
 
             modele_pmma: ModeleDispersionPMMA = "Sultanova"
             pe_pmma_isotrope = False
@@ -466,56 +552,56 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
             att_pmma = 0.20
             s_t_override: float | None = None
             if materiau_nom == "PMMA":
-                st.markdown("**Propriétés spécifiques PMMA (POF)**")
-                modele_pmma = st.selectbox("Modèle de dispersion PMMA", ["Sultanova", "Tsuda"], key="topo_modele_pmma")
+                st.markdown("**Propriétés du polymère PMMA**")
+                modele_pmma = st.selectbox("Modèle d'indice PMMA", ["Sultanova", "Tsuda"], key="topo_modele_pmma")
                 e_pmma_gpa = st.slider("Module d'Young PMMA (GPa)", 1.0, 3.2, step=0.1, key="topo_e_pmma")
                 dndt_pmma = st.slider("dn/dT PMMA (10⁻⁶ /K)", -160.0, -100.0, step=5.0, key="topo_dndt_pmma")
                 att_pmma = st.slider("Atténuation PMMA à 850 nm (dB/m)", 0.10, 1.00, step=0.05, key="topo_att_pmma")
-                pe_pmma_isotrope = st.checkbox("Formule photoélastique isotrope pure (~0,097)", key="topo_pe_iso")
+                pe_pmma_isotrope = st.checkbox("Coefficient photoélastique isotrope (0,097)", key="topo_pe_iso")
                 if st.checkbox("Sensibilité thermique POF recuite (-35 pm/K)", key="topo_st_recuit"):
                     s_t_override = -35.0
 
-        with st.expander("💡 Source lumineuse (SLED)", expanded=False):
+        with st.expander("Source lumineuse (SLED)", expanded=False):
             lambda0_sled = st.slider("Longueur d'onde centrale SLED (nm)", 780.0, 880.0, step=1.0, key="sled_lam0")
             fwhm_sled = st.slider("Largeur spectrale FWHM (nm)", 15.0, 80.0, step=1.0, key="sled_fwhm")
             p0_sled = st.slider("Puissance optique émise (mW)", 0.05, 25.0, step=0.25, key="sled_p0")
             derive_p_pct = st.slider(
-                "Variation de puissance Avant → Après (%)",
+                "Variation de puissance Avant vers Après (%)",
                 -20.0,
                 20.0,
                 step=1.0,
                 key="sled_derive",
-                help="Simule une dérive d'intensité de la diode entre les deux mesures.",
+                help="Simule une dérive de puissance de la source entre les deux relevés.",
             )
             ordre_m = st.slider("Ordre super-gaussien m", 1.0, 3.0, step=0.1, key="sled_m")
-            ripple_db = st.slider("Ondulation parasite de cavité (dB)", 0.0, 1.0, step=0.05, key="sled_ripple")
+            ripple_db = st.slider("Ondulation de cavité (dB)", 0.0, 1.0, step=0.05, key="sled_ripple")
             l_puce_mm = st.number_input("Longueur de cavité SLED (mm)", 0.05, 5.0, step=0.05, key="sled_lpuce")
             ng_puce = st.number_input("Indice de groupe puce SLED", 1.5, 5.0, step=0.1, key="sled_ngpuce")
-            pertes_inj = st.checkbox("Inclure pertes d'injection (Fresnel + mode)", key="sled_inj")
+            pertes_inj = st.checkbox("Inclure pertes d'injection", key="sled_inj")
 
-        with st.expander("🔀 Coupleurs, Circulateur & Connecteurs", expanded=False):
+        with st.expander("Coupleurs, circulateur et connecteurs", expanded=False):
             ratio_pct = st.slider(
                 "Part de puissance vers le banc (%)",
                 50,
                 99,
                 step=1,
                 key="opt_ratio_pct",
-                help="Répartition du coupleur d'entrée (ex. 90 % vers le banc, 10 % vers la voie de référence de puissance).",
+                help="Répartition du coupleur d'entrée (90 % vers le banc, 10 % vers la voie de suivi).",
             )
-            normaliser_voie10 = st.checkbox("Compenser les variations source via la voie de référence", key="topo_norm10")
+            normaliser_voie10 = st.checkbox("Corriger les dérives source via la voie 10 %", key="topo_norm10")
             el_9010 = st.slider("Perte interne coupleur d'entrée (dB)", 0.0, 2.0, step=0.05, key="topo_el9010")
             n_conn = st.slider("Nombre de connecteurs / épissures", 0, 10, step=1, key="topo_nconn")
             il_conn = st.slider("Perte par connecteur (dB)", 0.0, 2.0, step=0.05, key="topo_ilconn")
 
             if routage == "Circulateur 3 ports" and mode == "Réflexion":
-                il12_db = st.number_input("Perte d'insertion Port 1 → 2 (dB)", 0.5, 2.5, step=0.1, key="opt_il12")
-                il23_db = st.number_input("Perte d'insertion Port 2 → 3 (dB)", 0.5, 2.5, step=0.1, key="opt_il23")
-                iso13_db = st.number_input("Isolation fuite Port 1 → 3 (dB)", 30.0, 60.0, step=1.0, key="opt_iso13")
+                il12_db = st.number_input("Perte d'insertion Port 1 vers 2 (dB)", 0.5, 2.5, step=0.1, key="opt_il12")
+                il23_db = st.number_input("Perte d'insertion Port 2 vers 3 (dB)", 0.5, 2.5, step=0.1, key="opt_il23")
+                iso13_db = st.number_input("Isolation Port 1 vers 3 (dB)", 30.0, 60.0, step=1.0, key="opt_iso13")
                 el_5050_db = float(st.session_state["opt_el5050"])
                 terminaison: TerminaisonCoupleur = st.session_state["topo_terminaison"]
             elif routage == "Coupleur 50/50" and mode == "Réflexion":
                 terminaison = st.selectbox(
-                    "Terminaison de la branche inutilisée",
+                    "Terminaison du port 4 inutilisé",
                     ["Adaptée (-60 dB)", "Clivée air (-14.3 dB)"],
                     key="topo_terminaison",
                 )
@@ -530,9 +616,9 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
                 el_5050_db = float(st.session_state["opt_el5050"])
                 terminaison = st.session_state["topo_terminaison"]
 
-        with st.expander("🔧 Géométrie mécanique & Collage", expanded=False):
+        with st.expander("Géométrie mécanique et collage", expanded=False):
             collage_pct = st.slider(
-                "Efficacité de transfert du collage (%)",
+                "Rendement de transfert du collage (%)",
                 50,
                 100,
                 step=2,
@@ -543,7 +629,7 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
 
             if methode_meca == "Déformation directe":
                 st.number_input(
-                    "Saisie numérique exacte (µε)",
+                    "Valeur de déformation (µε)",
                     min_value=-70000.0,
                     max_value=70000.0,
                     step=25.0,
@@ -554,9 +640,20 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
                 eps_direct = float(st.session_state["meca_eps_fine"])
                 st.session_state["meca_eps_direct_val"] = eps_direct
             elif methode_meca == "Vis micrométrique":
-                st.number_input("Longueur pincée L₀ (mm)", 5.0, 1000.0, step=5.0, key="meca_vis_l0")
+                st.number_input("Longueur entre mors L0 (mm)", 5.0, 1000.0, step=5.0, key="meca_vis_l0")
                 st.number_input("Pas de vis (mm/tour)", 0.05, 5.0, step=0.1, key="meca_vis_pas")
             elif methode_meca == "Flexion 4 points / 2 appuis":
+                st.number_input(
+                    "Valeur de la masse m (kg)",
+                    min_value=-10.0,
+                    max_value=10.0,
+                    step=0.05,
+                    format="%.4f",
+                    disabled=not contrainte_active,
+                    key="meca_flex_m_fine",
+                    on_change=_sync_masse_depuis_fine,
+                    help="1,7584 kg donne 1 000,0 µε sur le barreau Al 20 x 3 mm (a = 120 mm).",
+                )
                 mat_bar_f: MateriauBarreau = st.selectbox(
                     "Matériau du barreau", ["Aluminium", "Acier", "PMMA", "Personnalisé"], key="meca_flex_mat"
                 )
@@ -564,7 +661,7 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
                     st.number_input("Module E barreau (GPa)", 0.5, 400.0, step=1.0, key="meca_flex_e")
                     st.number_input("Poisson ν barreau", 0.10, 0.49, step=0.01, key="meca_flex_nu")
                 st.number_input("Largeur b (mm)", 2.0, 200.0, step=1.0, key="meca_flex_b")
-                st.number_input("Hauteur h (mm)", 0.5, 50.0, step=0.5, key="meca_flex_h")
+                st.number_input("Épaisseur h (mm)", 0.5, 50.0, step=0.5, key="meca_flex_h")
                 st.number_input("Porte-à-faux a (mm)", 5.0, 500.0, step=5.0, key="meca_flex_a")
             else:
                 mat_bar_c: MateriauBarreau = st.selectbox(
@@ -576,29 +673,33 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
                 st.number_input("Longueur poutre L (mm)", 20.0, 1000.0, step=10.0, key="meca_cant_l")
                 st.number_input("Largeur poutre b (mm)", 2.0, 200.0, step=1.0, key="meca_cant_b")
                 st.number_input("Épaisseur h (mm)", 0.2, 30.0, step=0.2, key="meca_cant_h")
-                st.number_input("Position centre FBG x₀ (mm)", 0.0, 900.0, step=5.0, key="meca_cant_x0")
+                st.number_input("Position centre FBG x0 (mm)", 0.0, 900.0, step=5.0, key="meca_cant_x0")
 
-        with st.expander("📷 Spectromètre CCD & Incertitudes GUM", expanded=False):
+        with st.expander("Spectromètre et incertitudes", expanded=False):
             modele_spec: ModeleSpectrometre = st.selectbox(
-                "Modèle de spectromètre CCD silicium",
+                "Modèle de spectromètre",
                 [
                     "JINSP SR75C-G08",
                     "HR compact 750–900 nm (2048 px)",
                     "Haute résolution 800–880 nm (4096 px)",
                 ],
+                format_func=lambda s: str(s).replace("–", "-"),
                 key="spec_modele",
             )
-            fwhm_inst = st.slider("Limite de résolution optique FWHM_inst (nm)", 0.05, 1.00, step=0.01, key="spec_fwhm")
+            fwhm_inst = st.slider("Résolution optique de la fente (nm)", 0.05, 1.00, step=0.01, key="spec_fwhm")
             lambda_centre = st.slider("Centre de la fenêtre affichée (nm)", 750.0, 900.0, step=1.0, key="spec_centre")
             span_nm = st.slider("Largeur de la fenêtre affichée (nm)", 2.0, 154.0, step=1.0, key="spec_span")
-            bruit_actif = st.checkbox("Simuler le bruit réaliste du détecteur", key="spec_bruit")
+            bruit_actif = st.checkbox("Inclure le bruit du détecteur", key="spec_bruit")
             seed = int(st.number_input("Graine aléatoire (seed)", 0, 99999, step=1, key="spec_seed"))
-            bruit_rep = st.checkbox("Défaut de répétabilité connecteur", key="spec_rep")
-            sigma_rep = st.slider("Dispersion répétabilité σ_rep (nm)", 0.0, 0.03, step=0.002, key="spec_sigrep") if bruit_rep else 0.0
-            u_keps_pct = st.slider("Incertitude sur la sensibilité S_ε (%)", 0.0, 10.0, step=0.5, key="demod_u_keps")
-            u_kt_pct = st.slider("Incertitude sur la sensibilité S_T (%)", 0.0, 10.0, step=0.5, key="demod_u_kt")
+            bruit_rep = st.checkbox("Dispersion de rebranchement connecteur", key="spec_rep")
+            sigma_rep = (
+                st.slider("Écart-type connecteur σ_rep (nm)", 0.0, 0.03, step=0.002, key="spec_sigrep")
+                if bruit_rep
+                else 0.0
+            )
+            u_keps_pct = st.slider("Incertitude relative sur S_ε (%)", 0.0, 10.0, step=0.5, key="demod_u_keps")
+            u_kt_pct = st.slider("Incertitude relative sur S_T (%)", 0.0, 10.0, step=0.5, key="demod_u_kt")
 
-    # Résolution des grandeurs mécaniques depuis session_state
     if methode_meca == "Flexion 4 points / 2 appuis":
         mat_bar: MateriauBarreau = st.session_state["meca_flex_mat"]
         if mat_bar == "Personnalisé":
@@ -616,7 +717,7 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
             e_bar_gpa, nu_bar = proprietes_barreau(mat_bar)
         b_mm = float(st.session_state["meca_cant_b"])
 
-    return ConfigBanc(
+    cfg = ConfigBanc(
         sled=ConfigSLED(
             lambda0_nm=float(lambda0_sled),
             fwhm_nm=float(fwhm_sled),
@@ -684,7 +785,7 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
             b_mm=b_mm,
             h_mm=float(st.session_state["meca_flex_h"]),
             a_mm=float(st.session_state["meca_flex_a"]),
-            masse_kg=float(st.session_state["meca_flex_m"]),
+            masse_kg=float(st.session_state["meca_flex_m_val"]),
             l_cant_mm=float(st.session_state["meca_cant_l"]),
             h_cant_mm=float(st.session_state["meca_cant_h"]),
             x0_mm=float(st.session_state["meca_cant_x0"]),
@@ -713,18 +814,26 @@ def _construire_config_depuis_sidebar() -> ConfigBanc:
         ),
     )
 
+    consts_apercu = constantes(replace(cfg.materiau, utiliser_bibliotheque=False), cfg.fbg_capteur.lambda_b0_nm)
+    em_apercu, _ = calculer_etat_mecanique(cfg.mecanique, consts_apercu, np.zeros(1, dtype=np.float64))
+    with st.sidebar:
+        st.caption(f"Déformation appliquée au capteur : {em_apercu.eps_moy_ue:.1f} µε")
+
+    return cfg
+
 
 def _afficher_alertes(resultat: ResultatBanc) -> None:
-    """Affiche le bandeau d'alertes physiques avec sévérité adaptée."""
+    """Affiche les alertes physiques éventuelles sans icône."""
     for alerte in resultat.alertes:
-        if "RUPTURE" in alerte or "Saturation CCD" in alerte or "Échec" in alerte:
-            st.error(alerte, icon="🚨")
+        alerte_propre = str(alerte).replace("—", "-")
+        if "RUPTURE" in alerte_propre or "Saturation CCD" in alerte_propre or "Échec" in alerte_propre:
+            st.error(alerte_propre)
         else:
-            st.warning(alerte, icon="⚠️")
+            st.warning(alerte_propre)
 
 
 def _filtrer_tableau_unifie(df: pd.DataFrame, key: str) -> pd.DataFrame:
-    """Ajoute un filtre ergonomique par catégorie sur le tableau de 35 paramètres."""
+    """Filtre par famille le tableau complet des 35 grandeurs."""
     categories = ["Toutes les catégories"] + list(dict.fromkeys(df["Catégorie"].tolist()))
     choix = st.selectbox("Filtrer par famille de grandeurs", categories, key=key)
     if choix == "Toutes les catégories":
@@ -733,155 +842,149 @@ def _filtrer_tableau_unifie(df: pd.DataFrame, key: str) -> pd.DataFrame:
 
 
 def main() -> None:
-    """Point d'entrée principal de l'application Streamlit."""
+    """Point d'entrée de l'application Streamlit."""
     _init_session_state()
 
-    st.title("Simulateur de Banc Optique à Capteurs FBG (750–900 nm)")
+    st.title("Simulateur de banc optique à capteurs FBG (750-900 nm)")
     st.caption(
-        "Jumeau numérique paramétrable et outil de dépouillement métrologique (TMM, spectrométrie CCD silicium, incertitudes GUM)"
+        "Dimensionnement du banc C1, comparaison des solutions, génération des figures du rapport et dépouillement de spectres"
     )
-
-    with st.expander("🧭 Prise en main rapide (3 étapes)", expanded=False):
-        st.markdown(
-            "1. **Configurez votre montage à gauche** : choisissez un scénario rapide ou réglez librement fibre, source, coupleurs, mécanique et spectromètre dans *Réglages essentiels* puis *Paramètres détaillés*.\n"
-            "2. **Inspectez les spectres et les 35 paramètres unifiés** dans l'onglet **1. Banc & Résultats** (chaque grandeur occupe sa propre ligne avec symbole, valeur, incertitude GUM et unité).\n"
-            "3. **Épinglez plusieurs configurations (ou une mesure CSV réelle de l'onglet 5)** puis comparez-les côte à côte sur les mêmes 35 grandeurs dans **2. Comparateur Universel**."
-        )
 
     cfg = _construire_config_depuis_sidebar()
     resultat = _executer_banc_cache(cfg.vers_dict())
     df_unifie_courant = extraire_parametres_unifies(resultat)
 
-    # Boîte d'épinglage dans la barre latérale (hors des widgets de configuration)
     with st.sidebar:
         st.divider()
-        st.subheader("📌 Comparateur multi-configurations")
-        nom_epingle = st.text_input(
-            "Nom de l'instantané",
-            value=f"{cfg.materiau.nom} | {cfg.optique.mode[:4]} | {resultat.eps_vraie_ue:.0f} µε",
-            key="sidebar_nom_epingle",
-        )
-        c_ep1, c_ep2 = st.columns([2, 1])
-        with c_ep1:
-            if st.button("📌 Épingler", width="stretch", key="btn_epingler_cfg"):
-                echelle_ep: EchelleSpectre = (
-                    "Puissance normalisée" if cfg.optique.mode == "Transmission" else "Puissance optique (mW)"
-                )
-                x_ep, y_ep, ylab_ep = _extraire_ordonnees(resultat.apres, echelle_ep, cfg.optique.mode)
-                nom_effectif = nom_epingle.strip() or f"Config #{len(st.session_state['configs_epinglees']) + 1}"
-                st.session_state["configs_epinglees"][nom_effectif] = {
-                    "df": df_unifie_courant,
-                    "x": x_ep,
-                    "y": y_ep,
-                    "ylab": ylab_ep,
-                }
-        with c_ep2:
-            if st.button("Vider", width="stretch", key="btn_vider_epingles"):
-                st.session_state["configs_epinglees"] = {}
-        nb_ep = len(st.session_state["configs_epinglees"])
-        if nb_ep > 0:
-            st.caption(f"{nb_ep} configuration(s) épinglée(s) dans l'onglet **2. Comparateur Universel**.")
+        with st.expander("Enregistrer une configuration", expanded=False):
+            nom_epingle = st.text_input(
+                "Nom de la configuration",
+                value=f"{cfg.materiau.nom} | {cfg.optique.mode[:4]} | {resultat.eps_vraie_ue:.0f} µε",
+                key="sidebar_nom_epingle",
+            )
+            c_ep1, c_ep2 = st.columns([2, 1])
+            with c_ep1:
+                if st.button("Enregistrer", width="stretch", key="btn_epingler_cfg"):
+                    echelle_ep: EchelleSpectre = (
+                        "Puissance normalisée" if cfg.optique.mode == "Transmission" else "Puissance optique (mW)"
+                    )
+                    x_ep, y_ep, _ = _extraire_ordonnees(resultat.apres, echelle_ep, cfg.optique.mode)
+                    nom_effectif = nom_epingle.strip() or f"Config #{len(st.session_state['configs_epinglees']) + 1}"
+                    st.session_state["configs_epinglees"][nom_effectif] = {
+                        "df": df_unifie_courant,
+                        "x": x_ep,
+                        "y": y_ep,
+                    }
+            with c_ep2:
+                if st.button("Vider", width="stretch", key="btn_vider_epingles"):
+                    st.session_state["configs_epinglees"] = {}
+            nb_ep = len(st.session_state["configs_epinglees"])
+            if nb_ep > 0:
+                st.caption(f"{nb_ep} configuration(s) enregistrée(s) pour l'onglet 2.")
 
     onglet1, onglet2, onglet3, onglet4, onglet5 = st.tabs(
         [
-            "1. Banc & Résultats",
-            "2. Comparateur Universel",
-            "3. Courbe d'Étalonnage",
-            "4. Bilan de Puissance & Exports",
-            "5. Mesures Réelles (CSV / TXT)",
+            "1. Banc et spectres",
+            "2. Comparaison des configurations",
+            "3. Courbe d'étalonnage",
+            "4. Figures du rapport et exports",
+            "5. Dépouillement expérimental",
         ]
     )
 
-    # ── Onglet 1 : Banc & Résultats ──────────────────────────────────────────
+    # ── Onglet 1 : Banc et spectres ──────────────────────────────────────────
     with onglet1:
         _afficher_alertes(resultat)
 
         m = resultat.mesures
         eps_aff = m.epsilon_comp if m.epsilon_comp is not None else m.epsilon_brute
-        fen_ap = resultat.apres.mesure.masque_fenetre
-        i_max_adu = float(resultat.apres.mesure.adu[fen_ap].max())
-        p_spec_mw, _ = _puissance_etape_valeurs(resultat.bilan_puissance, "Entrée spectromètre")
+        p_spec_mw, p_spec_dbm = _puissance_etape_valeurs(resultat.bilan_puissance, "Entrée spectromètre")
 
-        # 2 rangées de 3 cartes KPI bordées et aérées (zéro entassement)
-        r1 = st.columns(3)
-        with r1[0]:
+        st.caption(
+            "Le réseau collé sur le barreau (850 nm par défaut) se décale vers les grandes longueurs d'onde sous traction ; "
+            "le second réseau (840 nm, laissé libre) sert de repère en température."
+        )
+
+        k1, k2, k3, k4 = st.columns(4)
+        with k1:
             with st.container(border=True):
                 st.metric(
-                    "Déformation mesurée (retenue)",
+                    "Déformation mesurée",
                     f"{formater_ufloat_texte(eps_aff, 1)} µε",
-                    delta=f"Écart {m.erreur_abs_ue:+.1f} µε vs {resultat.eps_vraie_ue:.0f} µε"
-                    if m.erreur_abs_ue == m.erreur_abs_ue
-                    else "Non mesurable",
+                    delta=(
+                        f"Appliquée : {resultat.eps_vraie_ue:.0f} µε (écart {m.erreur_abs_ue:+.1f} µε)"
+                        if np.isfinite(m.erreur_abs_ue)
+                        else "Non mesurable"
+                    ),
                     delta_color="off",
                 )
-        with r1[1]:
+        with k2:
+            with st.container(border=True):
+                st.metric(
+                    "Décalage spectral du capteur",
+                    f"{m.delta_lambda_pm:+.1f} pm" if np.isfinite(m.delta_lambda_pm) else "NaN",
+                    delta=f"Pic sous charge : {formater_ufloat_texte(m.lambda_capteur_nm, 3)} nm",
+                    delta_color="off",
+                )
+        with k3:
+            with st.container(border=True):
+                if np.isfinite(p_spec_mw):
+                    p_str = f"{p_spec_mw * 1e3:.2f} µW" if p_spec_mw < 1.0 else f"{p_spec_mw:.2f} mW"
+                else:
+                    p_str = "Indisponible"
+                if resultat.apres.mesure.saturation_detectee:
+                    sub_p = "Convertisseur saturé (65 535 coups)"
+                else:
+                    rsb_txt = f"RSB = {m.snr_db:.1f} dB" if np.isfinite(m.snr_db) else "RSB indisponible"
+                    sub_p = f"Niveau : {p_spec_dbm:.1f} dBm, {rsb_txt}"
+                st.metric(
+                    "Puissance reçue au détecteur",
+                    p_str,
+                    delta=sub_p,
+                    delta_color="off",
+                )
+        with k4:
             with st.container(border=True):
                 dt_txt = (
-                    f"{formater_ufloat_texte(m.delta_T_mes, 2)} °C"
+                    f"ΔT = {formater_ufloat_texte(m.delta_T_mes, 2)} °C"
                     if m.delta_T_mes is not None
-                    else "Référence T désactivée"
+                    else "Sans référence T"
                 )
                 st.metric(
-                    "Température mesurée (ΔT)",
+                    "Température et contrainte fibre",
                     dt_txt,
-                    delta=f"Réelle : {resultat.delta_T_vrai_c:+.1f} °C ({cfg.thermique.t0_c:.0f}→{cfg.thermique.t_c:.0f} °C)",
-                    delta_color="off",
-                )
-        with r1[2]:
-            with st.container(border=True):
-                st.metric(
-                    "État mécanique de la fibre",
-                    resultat.etat_mecanique.statut,
-                    delta=f"σ_f = {resultat.etat_mecanique.sigma_f_mpa:.1f} MPa • Marge {resultat.etat_mecanique.marge_rupture_pct:.1f} %",
+                    delta=f"Contrainte : {resultat.etat_mecanique.sigma_f_mpa:.1f} MPa (marge {resultat.etat_mecanique.marge_rupture_pct:.1f} %)",
                     delta_color="off",
                 )
 
-        r2 = st.columns(3)
-        with r2[0]:
-            with st.container(border=True):
-                st.metric(
-                    "Glissement de Bragg (Δλ_B)",
-                    f"{m.delta_lambda_pm:+.1f} pm" if m.delta_lambda_pm == m.delta_lambda_pm else "NaN",
-                    delta=f"λ_B = {formater_ufloat_texte(m.lambda_capteur_nm, 3)} nm",
-                    delta_color="off",
-                )
-        with r2[1]:
-            with st.container(border=True):
-                p_txt = f"{p_spec_mw:.4g} mW" if p_spec_mw == p_spec_mw else f"{i_max_adu:.0f} ADU"
-                rsb_txt = f"RSB = {m.snr_db:.1f} dB" if m.snr_db == m.snr_db else "RSB indisponible"
-                st.metric(
-                    "Puissance & niveau détecteur",
-                    p_txt,
-                    delta=f"{i_max_adu:.0f} ADU • {rsb_txt} ({cfg.spectrometre.t_int_ms:.1f} ms)",
-                    delta_color="off",
-                )
-        with r2[2]:
-            with st.container(border=True):
-                st.metric(
-                    "Largeur optique / CCD",
-                    f"{m.fwhm_nm:.3f} nm (CCD)" if m.fwhm_nm == m.fwhm_nm else "NaN",
-                    delta=f"Optique TMM = {resultat.fwhm_opt_nm:.4f} nm • R²={m.r2:.4f}",
-                    delta_color="off",
-                )
-
-        st.subheader("Spectres Avant vs Après sollicitation")
-        c_ctrl1, c_ctrl2, c_ctrl3 = st.columns([2, 2, 2])
+        c_ctrl1, c_ctrl2, c_ctrl3, c_ctrl4 = st.columns([2.0, 2.0, 1.3, 1.3])
         with c_ctrl1:
-            echelle: EchelleSpectre = st.radio(
-                "Grandeur affichée en ordonnée",
-                ["Puissance optique (mW)", "Coups CCD (ADU)", "Puissance normalisée", "DSP (dBm/nm)"],
-                horizontal=True,
+            echelle: EchelleSpectre = st.selectbox(
+                "Ordonnée du graphe",
+                ["Puissance optique (mW)", "Puissance normalisée", "DSP (dBm/nm)", "Coups CCD (ADU)"],
+                format_func=lambda k: _LABELS_ECHELLE.get(str(k), str(k)),
                 key="ong1_echelle",
             )
         with c_ctrl2:
+            vue_spec = st.selectbox(
+                "Vue spectrale",
+                [
+                    "Fenêtre complète (référence 840 nm et capteur 850 nm)",
+                    "Zoom sur le pic du capteur",
+                ],
+                key="ong1_vue",
+            )
+        with c_ctrl3:
+            st.write("")
             superposer_ideal = st.checkbox(
-                "Superposer la réponse optique pure (avant spectromètre)",
+                "Spectre optique (avant fente)",
                 value=False,
                 key="ong1_ideal",
             )
-        with c_ctrl3:
+        with c_ctrl4:
+            st.write("")
             afficher_diff = st.checkbox(
-                "Afficher la courbe différence (Après − Avant)",
+                "Différence (Après - Avant)",
                 value=False,
                 key="ong1_diff",
             )
@@ -891,38 +994,40 @@ def main() -> None:
             echelle=echelle,
             superposer_ideal=superposer_ideal,
             afficher_difference=afficher_diff,
+            zoom_capteur=vue_spec.startswith("Zoom"),
         )
         if fig_p is not None and PLOTLY_DISPONIBLE:
             st.plotly_chart(fig_p, width="stretch")
         else:
             st.pyplot(figure_spectres_mpl(resultat, echelle=echelle, superposer_ideal=superposer_ideal))
 
-        with st.expander("🗺️ Schéma synoptique du montage actuellement paramétré", expanded=True):
+        with st.expander("Schéma du montage et bilan aux noeuds", expanded=False):
             st.graphviz_chart(construire_schema_dot(resultat), width="stretch")
 
-        st.subheader("Paramètres de résultats unifiés (35 grandeurs atomiques)")
-        df_filtre_t1 = _filtrer_tableau_unifie(df_unifie_courant, key="ong1_filtre_cat")
-        st.dataframe(df_filtre_t1, width="stretch", hide_index=True)
+        with st.expander("Tableau détaillé des 35 grandeurs", expanded=False):
+            df_filtre_t1 = _filtrer_tableau_unifie(df_unifie_courant, key="ong1_filtre_cat")
+            st.dataframe(df_filtre_t1, width="stretch", hide_index=True)
 
-    # ── Onglet 2 : Comparateur Universel ─────────────────────────────────────
+    # ── Onglet 2 : Comparaison des configurations ────────────────────────────
     with onglet2:
-        st.subheader("Comparateur multi-configurations sur le référentiel unifié (35 grandeurs)")
-        mode_cmp = st.radio(
-            "Jeu de configurations à comparer",
+        st.subheader("Comparaison guidée des choix techniques")
+        mode_cmp = st.selectbox(
+            "Question étudiée",
             [
-                "Silice (SiO₂) vs Polymère (PMMA) — avec et sans référence T",
-                "Configurations & mesures épinglées (+ configuration actuelle)",
-                "Circulateur 3 ports vs Coupleur 50/50 vs Transmission directe",
-                "Comparaison des 4 algorithmes de lecture sur le banc actuel",
+                "1. Fibre en silice ou polymère PMMA : effet de la température et du réseau de référence",
+                "2. Trajet optique : coupleur 50/50, circulateur 3 ports ou transmission directe",
+                "3. Méthodes de repérage du sommet du pic sur les pixels du spectromètre",
+                "4. Comparaison libre de configurations enregistrées",
             ],
-            horizontal=True,
             key="ong2_mode_cmp",
         )
 
-        if mode_cmp.startswith("Silice"):
-            st.warning(
-                "Modèle monomode appliqué à une fibre polymère potentiellement multimode (ON ≈ 0,434) : résultats PMMA indicatifs.",
-                icon="⚠️",
+        df_cmp_export = df_unifie_courant
+        if mode_cmp.startswith("1."):
+            st.info(
+                "Un réseau de Bragg glisse avec la déformation mais aussi avec la température. "
+                "Le second réseau (840 nm), laissé libre sur le barreau, ne subit que la température et permet "
+                "de retrancher la dérive thermique : environ +8,2 µε/°C en silice contre -21,6 µε/°C en PMMA."
             )
             cfg_silice = replace(
                 cfg,
@@ -949,39 +1054,44 @@ def main() -> None:
             if fig_cmp is not None and PLOTLY_DISPONIBLE:
                 st.plotly_chart(fig_cmp, width="stretch")
 
+            cfg_thm_key = replace(
+                cfg,
+                thermique=ConfigThermique(t0_c=cfg.thermique.t0_c, t_c=cfg.thermique.t0_c, ref_temp_active=True),
+            )
+            dts, s_av, s_sa, p_av, p_sa, eps_cible = _calculer_derive_thermique_comparative_cache(cfg_thm_key.vers_dict())
+            fig_thm = figure_derive_thermique_comparative_plotly(
+                np.array(dts, dtype=np.float64),
+                s_av,
+                s_sa,
+                p_av,
+                p_sa,
+                eps_cible,
+                dt_actif=float(cfg.thermique.t_c - cfg.thermique.t0_c),
+            )
+            if fig_thm is not None and PLOTLY_DISPONIBLE:
+                st.plotly_chart(fig_thm, width="stretch")
+
             df_cmp = tableau_comparaison_materiaux(res_s, res_p, res_s_off, res_p_off)
+            df_cmp_export = df_cmp
 
-        elif mode_cmp.startswith("Configurations"):
-            epingles: dict[str, dict[str, Any]] = dict(st.session_state["configs_epinglees"])
-            tableaux_cmp: dict[str, pd.DataFrame] = {"Configuration actuelle": df_unifie_courant}
-            echelle_act: EchelleSpectre = (
-                "Puissance normalisée" if cfg.optique.mode == "Transmission" else "Puissance optique (mW)"
+            afficher_tout_cmp = st.checkbox(
+                "Afficher les 35 grandeurs (par défaut : 10 grandeurs principales)",
+                value=False,
+                key="ong2_tout",
             )
-            x_act, y_act, ylab_act = _extraire_ordonnees(resultat.apres, echelle_act, cfg.optique.mode)
-            courbes: list[tuple[str, Any, Any]] = [("Configuration actuelle", x_act, y_act)]
-
-            for nom_ep, bloc in epingles.items():
-                if nom_ep not in tableaux_cmp:
-                    tableaux_cmp[nom_ep] = bloc["df"]
-                    courbes.append((nom_ep, bloc["x"], bloc["y"]))
-
-            if len(tableaux_cmp) == 1:
-                st.info(
-                    "Aucune configuration épinglée pour l'instant : cliquez sur **📌 Épingler** dans la barre latérale "
-                    "(ou dans l'onglet 5 pour une mesure réelle) afin de comparer plusieurs montages côte à côte."
-                )
-
-            fig_ep = figure_comparaison_spectres_multiples_plotly(
-                courbes,
-                titre="Superposition spectrale des configurations comparées",
-                ylab=ylab_act,
+            df_cmp_affiche = (
+                _filtrer_tableau_unifie(df_cmp, key="ong2_filtre_cat")
+                if afficher_tout_cmp
+                else filtrer_parametres_synthese(df_cmp)
             )
-            if fig_ep is not None and PLOTLY_DISPONIBLE:
-                st.plotly_chart(fig_ep, width="stretch")
+            st.dataframe(df_cmp_affiche, width="stretch", hide_index=True)
 
-            df_cmp = construire_tableau_comparatif_unifie(tableaux_cmp)
-
-        elif mode_cmp.startswith("Circulateur"):
+        elif mode_cmp.startswith("2."):
+            st.info(
+                "En transmission, tout le flux de la source frappe directement le capteur (risque de saturation à 10 ms, "
+                "réglable en passant à 1 ms). En réflexion sur fond noir, le circulateur renvoie 2,9 fois plus de puissance "
+                "que le coupleur 50/50 (+4,62 dB), mais coûte environ dix fois plus cher dans la bande 850 nm."
+            )
             cfg_circ = replace(cfg, optique=replace(cfg.optique, mode="Réflexion", routage="Circulateur 3 ports"))
             cfg_c50 = replace(cfg, optique=replace(cfg.optique, mode="Réflexion", routage="Coupleur 50/50"))
             cfg_tr = replace(cfg, optique=replace(cfg.optique, mode="Transmission"))
@@ -993,70 +1103,144 @@ def main() -> None:
             x_c, y_c, ylab_r = _extraire_ordonnees(res_circ.apres, "Puissance optique (mW)", "Réflexion")
             x_5, y_5, _ = _extraire_ordonnees(res_c50.apres, "Puissance optique (mW)", "Réflexion")
             fig_r = figure_comparaison_spectres_multiples_plotly(
-                [("Circulateur 3 ports", x_c, y_c), ("Coupleur 50/50", x_5, y_5)],
-                titre="Comparaison spectrale en réflexion : Circulateur vs Coupleur 50/50",
+                [("Circulateur 3 ports (C2)", x_c, y_c), ("Coupleur 50/50 (C1)", x_5, y_5)],
+                titre="Spectres réfléchis : circulateur 3 ports vs coupleur 50/50",
                 ylab=ylab_r,
             )
             if fig_r is not None and PLOTLY_DISPONIBLE:
+                lam_zoom = float(res_c50.mesures.lambda_capteur_nm.nominal_value)
+                if np.isfinite(lam_zoom):
+                    fig_r.update_xaxes(range=[lam_zoom - 1.5, lam_zoom + 1.5])
                 st.plotly_chart(fig_r, width="stretch")
 
             df_cmp = construire_tableau_comparatif_unifie(
                 {
-                    "Circulateur 3 ports": extraire_parametres_unifies(res_circ),
-                    "Coupleur 50/50": extraire_parametres_unifies(res_c50),
+                    "Coupleur 50/50 (C1)": extraire_parametres_unifies(res_c50),
+                    "Circulateur 3 ports (C2)": extraire_parametres_unifies(res_circ),
                     "Transmission directe": extraire_parametres_unifies(res_tr),
                 }
             )
+            df_cmp_export = df_cmp
+            afficher_tout_cmp = st.checkbox(
+                "Afficher les 35 grandeurs (par défaut : 10 grandeurs principales)",
+                value=False,
+                key="ong2_tout",
+            )
+            df_cmp_affiche = (
+                _filtrer_tableau_unifie(df_cmp, key="ong2_filtre_cat")
+                if afficher_tout_cmp
+                else filtrer_parametres_synthese(df_cmp)
+            )
+            st.dataframe(df_cmp_affiche, width="stretch", hide_index=True)
+
+        elif mode_cmp.startswith("3."):
+            st.info(
+                "Le spectromètre découpe le spectre en pixels espacés d'environ 38 pm (soit près de 57 µε par pas). "
+                "Pour mesurer à quelques µε près, il faut estimer le sommet du pic entre deux pixels :\n"
+                "- **Pixel le plus haut** : lit simplement le pixel maximal (erreur en escalier jusqu'à ±30 µε).\n"
+                "- **Parabole sur 3 pixels** : trace une parabole passant par le maximum et ses deux voisins.\n"
+                "- **Centroïde du sommet** : calcule le centre de gravité des pixels du haut du pic.\n"
+                "- **Ajustement gaussien** : ajuste une courbe en cloche sur tout le pic (méthode retenue dans C1)."
+            )
+            fig_meth = figure_comparaison_methodes_plotly(resultat)
+            if fig_meth is not None and PLOTLY_DISPONIBLE:
+                st.plotly_chart(fig_meth, width="stretch")
+
+            df_meth = tableau_comparaison_methodes(resultat)
+            df_cmp_export = df_meth
+            st.dataframe(df_meth, width="stretch", hide_index=True)
+
+            if st.checkbox("Afficher aussi le tableau complet des 35 grandeurs", value=False, key="ong2_tout_meth"):
+                tableaux_algos: dict[str, pd.DataFrame] = {}
+                for meth_a, mes_a in resultat.mesures_par_methode.items():
+                    tableaux_algos[meth_a] = extraire_parametres_unifies(replace(resultat, mesures=mes_a))
+                df_35_algos = construire_tableau_comparatif_unifie(tableaux_algos)
+                df_cmp_export = df_35_algos
+                st.dataframe(_filtrer_tableau_unifie(df_35_algos, key="ong2_filtre_cat"), width="stretch", hide_index=True)
 
         else:
-            tableaux_algos: dict[str, pd.DataFrame] = {}
-            for meth_a, mes_a in resultat.mesures_par_methode.items():
-                res_a = replace(resultat, mesures=mes_a)
-                tableaux_algos[meth_a] = extraire_parametres_unifies(res_a)
-            df_cmp = construire_tableau_comparatif_unifie(tableaux_algos)
+            st.info(
+                "Enregistrez plusieurs réglages depuis le panneau Enregistrer une configuration de la barre latérale "
+                "(ou une mesure réelle dans l'onglet 5) pour superposer leurs spectres et comparer leurs résultats."
+            )
+            epingles: dict[str, dict[str, Any]] = dict(st.session_state["configs_epinglees"])
+            tableaux_cmp: dict[str, pd.DataFrame] = {"Configuration active": df_unifie_courant}
+            echelle_act: EchelleSpectre = (
+                "Puissance normalisée" if cfg.optique.mode == "Transmission" else "Puissance optique (mW)"
+            )
+            x_act, y_act, ylab_act = _extraire_ordonnees(resultat.apres, echelle_act, cfg.optique.mode)
+            courbes: list[tuple[str, Any, Any]] = [("Configuration active", x_act, y_act)]
 
-        df_cmp_filtre = _filtrer_tableau_unifie(df_cmp, key="ong2_filtre_cat")
-        st.dataframe(df_cmp_filtre, width="stretch", hide_index=True)
+            for nom_ep, bloc in epingles.items():
+                if nom_ep not in tableaux_cmp:
+                    tableaux_cmp[nom_ep] = bloc["df"]
+                    courbes.append((nom_ep, bloc["x"], bloc["y"]))
+
+            fig_ep = figure_comparaison_spectres_multiples_plotly(
+                courbes,
+                titre="Superposition spectrale des configurations comparées",
+                ylab=ylab_act,
+            )
+            if fig_ep is not None and PLOTLY_DISPONIBLE:
+                st.plotly_chart(fig_ep, width="stretch")
+
+            df_cmp = construire_tableau_comparatif_unifie(tableaux_cmp)
+            df_cmp_export = df_cmp
+            afficher_tout_cmp = st.checkbox(
+                "Afficher les 35 grandeurs (par défaut : 10 grandeurs principales)",
+                value=False,
+                key="ong2_tout",
+            )
+            df_cmp_affiche = (
+                _filtrer_tableau_unifie(df_cmp, key="ong2_filtre_cat")
+                if afficher_tout_cmp
+                else filtrer_parametres_synthese(df_cmp)
+            )
+            st.dataframe(df_cmp_affiche, width="stretch", hide_index=True)
 
         cc1, cc2, cc3 = st.columns(3)
         with cc1:
             st.download_button(
-                "Exporter la comparaison (CSV)",
-                data=df_cmp.to_csv(index=False, sep=";").encode("utf-8-sig"),
-                file_name="comparaison_unifiee.csv",
+                "Exporter le tableau (CSV)",
+                data=df_cmp_export.to_csv(index=False, sep=";").encode("utf-8-sig"),
+                file_name="comparaison_fbg.csv",
                 mime="text/csv",
                 width="stretch",
                 key="ong2_dl_csv",
             )
         with cc2:
             st.download_button(
-                "Exporter la comparaison (Markdown)",
-                data=df_vers_markdown(df_cmp).encode("utf-8"),
-                file_name="comparaison_unifiee.md",
+                "Exporter le tableau (Markdown)",
+                data=df_vers_markdown(df_cmp_export).encode("utf-8"),
+                file_name="comparaison_fbg.md",
                 mime="text/markdown",
                 width="stretch",
                 key="ong2_dl_md",
             )
         with cc3:
             st.download_button(
-                "Exporter la comparaison (LaTeX)",
-                data=df_vers_latex(df_cmp, legende="Comparaison unifiée des configurations FBG").encode("utf-8"),
-                file_name="comparaison_unifiee.tex",
+                "Exporter le tableau (LaTeX)",
+                data=df_vers_latex(df_cmp_export, legende="Comparaison des configurations FBG").encode("utf-8"),
+                file_name="comparaison_fbg.tex",
                 mime="application/x-tex",
                 width="stretch",
                 key="ong2_dl_tex",
             )
 
-    # ── Onglet 3 : Courbe d'Étalonnage ───────────────────────────────────────
+    # ── Onglet 3 : Courbe d'étalonnage ───────────────────────────────────────
     with onglet3:
         meth_m = cfg.mecanique.methode
-        st.subheader(f"Balayage paramétrique continu — {meth_m}")
-        c_b1, c_b2, c_b3, c_b4 = st.columns([1, 1, 1, 1])
+        st.subheader(f"Courbe d'étalonnage en charge progressive : {meth_m}")
+        st.caption(
+            "Simule une série de paliers de chargement pour tracer le glissement Δλ_B en fonction de la déformation "
+            "et vérifier la linéarité obtenue avec chaque méthode de repérage du pic."
+        )
+        c_b1, c_b2, c_b3, c_b4, c_b5 = st.columns([1.2, 1, 1, 1, 1.1])
         with c_b1:
-            nb_pts = st.slider("Nombre de points du balayage", 5, 30, 12, 1, key="ong3_n")
+            nb_pts = st.slider("Nombre de paliers", 5, 30, 15, 1, key="ong3_n")
 
         if meth_m == "Déformation directe":
-            val_min_def, val_max_def = 0.0, 4000.0
+            val_min_def, val_max_def = -1500.0, 2500.0
             lbl_min, lbl_max = "Déformation min (µε)", "Déformation max (µε)"
             borne_inf, borne_sup = -25000.0, 25000.0
         elif meth_m == "Vis micrométrique":
@@ -1064,7 +1248,7 @@ def main() -> None:
             lbl_min, lbl_max = "Déplacement min ΔL (mm)", "Déplacement max ΔL (mm)"
             borne_inf, borne_sup = -2.0, 2.0
         elif meth_m == "Flexion 4 points / 2 appuis":
-            val_min_def, val_max_def = 0.0, 5.0
+            val_min_def, val_max_def = 0.0, 4.4
             lbl_min, lbl_max = "Masse min m (kg)", "Masse max m (kg)"
             borne_inf, borne_sup = -5.0, 5.0
         else:
@@ -1078,11 +1262,18 @@ def main() -> None:
             val_max = st.number_input(lbl_max, borne_inf, borne_sup, val_max_def, key=f"ong3_vmax_{meth_m}")
         with c_b4:
             st.write("")
+            inclure_pmma = st.checkbox("Comparer silice et PMMA", value=True, key="ong3_pmma")
+        with c_b5:
             st.write("")
-            if st.button("Lancer le balayage", type="primary", width="stretch", key="ong3_run"):
-                with st.spinner("Exécution du balayage Silice & PMMA sur les 4 algorithmes..."):
+            if st.button("Tracer l'étalonnage", type="primary", width="stretch", key="ong3_run"):
+                mats_bal = ("Silice", "PMMA") if inclure_pmma else ("Silice",)
+                with st.spinner("Calcul des paliers d'étalonnage..."):
                     df_bal = balayage_etalonnage(
-                        cfg, nb_points=nb_pts, val_min=float(val_min), val_max=float(val_max)
+                        cfg,
+                        nb_points=nb_pts,
+                        val_min=float(val_min),
+                        val_max=float(val_max),
+                        materiaux=mats_bal,
                     )
                     st.session_state["balayage_df"] = df_bal
                     st.session_state["balayage_methode"] = cfg.demod.methode
@@ -1095,35 +1286,96 @@ def main() -> None:
                 with c_g1:
                     st.plotly_chart(fig_cal, width="stretch")
                 with c_g2:
+                    st.plotly_chart(fig_err, width="stretch")
+            with st.expander("Courbe de linéarité et tableau complet des paliers", expanded=False):
+                if PLOTLY_DISPONIBLE and fig_lin is not None:
                     st.plotly_chart(fig_lin, width="stretch")
-                st.plotly_chart(fig_err, width="stretch")
-            st.dataframe(df_bal, width="stretch", hide_index=True)
+                st.dataframe(df_bal, width="stretch", hide_index=True)
         else:
-            st.info("Cliquez sur **Lancer le balayage** pour générer les courbes d'étalonnage, de linéarité (± u_GUM) et l'erreur des 4 algorithmes.")
+            st.info(
+                "Cliquez sur Tracer l'étalonnage pour obtenir la droite Δλ_B(ε) et comparer l'erreur des quatre méthodes de pointé."
+            )
 
-    # ── Onglet 4 : Bilan de Puissance & Exports ──────────────────────────────
+    # ── Onglet 4 : Figures du rapport et exports ─────────────────────────────
     with onglet4:
-        st.subheader("Bilan de puissance optique & comparaison Circulateur vs Coupleur 50/50")
-        bilan_circ, bilan_c5050 = _comparer_routages_cache(cfg.vers_dict())
+        st.subheader("Figures du rapport et de l'annexe B (niveaux de gris ENSIL)")
+        st.caption(
+            "Ces six figures respectent le style sobre en niveaux de gris (sans jaune, imprimable en noir et blanc) "
+            "utilisé dans le rapport et l'annexe B. Vous pouvez les recalculer sur la configuration C1 du rapport ou "
+            "avec vos réglages de la barre latérale."
+        )
 
+        c_fig1, c_fig2 = st.columns([2, 1.4])
+        with c_fig1:
+            cle_fig = st.selectbox(
+                "Figure à générer",
+                list(CATALOGUE_FIGURES_MANUSCRIT.keys()),
+                format_func=lambda k: CATALOGUE_FIGURES_MANUSCRIT[k]["titre"],
+                key="ong4_fig_manuscrit",
+            )
+        with c_fig2:
+            source_fig = st.radio(
+                "Jeu de paramètres",
+                ["Réglages actuels de la barre latérale", "Configuration C1 du rapport"],
+                key="ong4_fig_source",
+            )
+
+        cfg_fig = cfg if source_fig.startswith("Réglages actuels") else config_nominale_c1()
+        meta_fig = CATALOGUE_FIGURES_MANUSCRIT[cle_fig]
+        png_bytes, svg_bytes = _rendre_fig_manuscrit_cache(cle_fig, cfg_fig.vers_dict())
+
+        st.image(png_bytes, width="stretch")
+        st.caption(meta_fig["description"])
+
+        c_dlf1, c_dlf2, c_dlf3 = st.columns(3)
+        with c_dlf1:
+            st.download_button(
+                "Télécharger cette figure (PNG 300 DPI)",
+                data=png_bytes,
+                file_name=meta_fig["fichier_png"],
+                mime="image/png",
+                width="stretch",
+                key="ong4_dl_fig_png",
+            )
+        with c_dlf2:
+            st.download_button(
+                "Télécharger cette figure (SVG vectoriel)",
+                data=svg_bytes,
+                file_name=meta_fig["fichier_svg"],
+                mime="image/svg+xml",
+                width="stretch",
+                key="ong4_dl_fig_svg",
+            )
+        with c_dlf3:
+            preparer_zip = st.toggle(
+                "Préparer l'archive ZIP des 6 figures",
+                value=False,
+                key="ong4_zip_toggle",
+            )
+            if preparer_zip:
+                zip_bytes = _construire_zip_figures_cache(cfg_fig.vers_dict())
+                st.download_button(
+                    "Télécharger l'archive ZIP (PNG et SVG)",
+                    data=zip_bytes,
+                    file_name="figures_rapport_annexes_fbg.zip",
+                    mime="application/zip",
+                    width="stretch",
+                    key="ong4_dl_zip",
+                )
+
+        st.divider()
+        st.subheader("Bilan de puissance optique et exports numériques")
+        bilan_circ, bilan_c5050 = _comparer_routages_cache(cfg.vers_dict())
         fig_bil = figure_bilan_plotly(bilan_circ, bilan_c5050)
         if fig_bil is not None and PLOTLY_DISPONIBLE:
             st.plotly_chart(fig_bil, width="stretch")
         else:
             st.pyplot(figure_bilan_mpl(bilan_circ, bilan_c5050))
 
-        st.markdown("#### Bilan détaillé de la configuration active")
-        st.dataframe(tableau_bilan_puissance(resultat.bilan_puissance), width="stretch", hide_index=True)
+        with st.expander("Tableau détaillé du bilan de puissance", expanded=False):
+            st.dataframe(tableau_bilan_puissance(resultat.bilan_puissance), width="stretch", hide_index=True)
 
-        st.subheader("Téléchargements directs pour rapport d'ingénierie")
         exports_tab = construire_exports_tabulaires(resultat)
-        generer_hd = st.toggle(
-            "Générer les figures haute résolution (PNG 300 DPI & SVG)",
-            value=False,
-            help="Active le rendu Matplotlib haute résolution à la demande sans ralentir les interactions courantes.",
-            key="ong4_gen_hd",
-        )
-
         col_d1, col_d2, col_d3 = st.columns(3)
         with col_d1:
             st.download_button(
@@ -1140,110 +1392,71 @@ def main() -> None:
                 mime="text/csv",
                 width="stretch",
             )
+        with col_d2:
             st.download_button(
-                "35 paramètres unifiés (CSV)",
+                "35 grandeurs (CSV)",
                 data=exports_tab["valeurs_importantes.csv"],
                 file_name="valeurs_importantes.csv",
                 mime="text/csv",
                 width="stretch",
             )
-        with col_d2:
             st.download_button(
-                "35 paramètres unifiés (Markdown)",
+                "35 grandeurs (Markdown)",
                 data=exports_tab["valeurs_importantes.md"],
                 file_name="valeurs_importantes.md",
                 mime="text/markdown",
                 width="stretch",
             )
+        with col_d3:
             st.download_button(
-                "35 paramètres unifiés (LaTeX)",
+                "35 grandeurs (LaTeX)",
                 data=exports_tab["valeurs_importantes.tex"],
                 file_name="valeurs_importantes.tex",
                 mime="application/x-tex",
                 width="stretch",
             )
-        with col_d3:
+            generer_hd = st.toggle(
+                "Figure simple des spectres actifs (PNG)",
+                value=False,
+                key="ong4_gen_hd",
+            )
             if generer_hd:
                 exports_hd = _generer_exports_hd_cache(cfg.vers_dict())
                 st.download_button(
-                    "Figure Spectres (PNG 300 DPI)",
+                    "Spectres actifs (PNG 300 DPI)",
                     data=exports_hd["figure_spectres.png"],
                     file_name="figure_spectres.png",
                     mime="image/png",
                     width="stretch",
                 )
-                st.download_button(
-                    "Figure Spectres (SVG vectoriel)",
-                    data=exports_hd["figure_spectres.svg"],
-                    file_name="figure_spectres.svg",
-                    mime="image/svg+xml",
-                    width="stretch",
-                )
-                st.download_button(
-                    "Figure Bilan Puissance (PNG 300 DPI)",
-                    data=exports_hd["figure_bilan.png"],
-                    file_name="figure_bilan.png",
-                    mime="image/png",
-                    width="stretch",
-                )
-                st.download_button(
-                    "Figure Bilan Puissance (SVG)",
-                    data=exports_hd["figure_bilan.svg"],
-                    file_name="figure_bilan.svg",
-                    mime="image/svg+xml",
-                    width="stretch",
-                )
-            else:
-                st.info("Activez le bouton ci-dessus pour générer les figures PNG (300 DPI) et SVG.")
 
-    # ── Onglet 5 : Mesures Réelles (CSV / TXT) ───────────────────────────────
+    # ── Onglet 5 : Dépouillement expérimental ────────────────────────────────
     with onglet5:
-        st.subheader("Dépouillement de spectres expérimentaux sur le référentiel unifié")
+        st.subheader("Dépouillement de spectres enregistrés sur le banc réel")
         st.caption(
-            "Importez vos mesures réelles (.csv, .txt, .tsv — séparateurs ';', ',', tabulation ou espace). "
-            "Les résultats utilisent les mêmes 35 paramètres unifiés que la simulation pour être comparés directement."
+            "Le logiciel JINSP_SPEC exporte des fichiers à 2 colonnes (longueur d'onde en nm et intensité brute en coups). "
+            "Avant d'analyser un relevé réel, vérifiez que b, h, a, les longueurs d'onde au repos λ_B0 et t_int "
+            "dans la barre latérale correspondent au montage."
         )
 
         col_up1, col_up2 = st.columns(2)
         with col_up1:
             fich_ap = st.file_uploader(
-                "Spectre Après sollicitation (obligatoire)",
+                "Spectre sous charge (obligatoire)",
                 type=["csv", "txt", "tsv"],
                 key="ong5_up_ap",
             )
         with col_up2:
             fich_av = st.file_uploader(
-                "Spectre Avant sollicitation (optionnel — sinon référence théorique ε=0)",
+                "Spectre à vide / avant charge (recommandé)",
                 type=["csv", "txt", "tsv"],
                 key="ong5_up_av",
             )
 
-        c_ref1, c_ref2 = st.columns(2)
-        with c_ref1:
-            utiliser_ref_exp = st.checkbox(
-                "Renseigner une déformation / température de référence connue",
-                value=False,
-                key="ong5_use_ref",
-            )
-        with c_ref2:
-            nom_ep_exp = st.text_input(
-                "Nom de la mesure (pour l'épingler dans le Comparateur)",
-                value="Mesure réelle importée",
-                key="ong5_nom_ep",
-            )
-        eps_ref_exp: float | None = None
-        dt_ref_exp: float | None = None
-        if utiliser_ref_exp:
-            cr_a, cr_b = st.columns(2)
-            with cr_a:
-                eps_ref_exp = st.number_input("Déformation de référence connue (µε)", -70000.0, 70000.0, 1000.0, 25.0, key="ong5_eps_ref")
-            with cr_b:
-                dt_ref_exp = st.number_input("Écart de température connu ΔT (°C)", -50.0, 100.0, 0.0, 0.5, key="ong5_dt_ref")
-
         ex_av_bytes, ex_ap_bytes = generer_csv_exemple_experimental(cfg)
         col_ex1, col_ex2, col_ex3 = st.columns(3)
         with col_ex1:
-            if st.button("Charger l'exemple de mesure courant", type="secondary", width="stretch", key="ong5_btn_ex"):
+            if st.button("Charger un exemple de relevé SR75C-G08", type="secondary", width="stretch", key="ong5_btn_ex"):
                 st.session_state["exp_exemple_avant"] = ex_av_bytes
                 st.session_state["exp_exemple_apres"] = ex_ap_bytes
         with col_ex2:
@@ -1287,87 +1500,150 @@ def main() -> None:
                 res_exp = demoduler_spectres_experimentaux(spec_ap_exp, cfg, spectre_avant=spec_av_exp)
                 res_act = res_exp[cfg.demod.methode]
                 for al in res_act.alertes:
-                    st.warning(al, icon="⚠️")
+                    st.warning(str(al).replace("—", "-"))
 
-                df_exp_unifie = extraire_parametres_unifies_experimental(
-                    spec_ap_exp,
-                    res_act,
-                    cfg,
-                    spec_avant=spec_av_exp,
-                    eps_ref_ue=eps_ref_exp,
-                    delta_t_ref_c=dt_ref_exp,
-                )
-
-                if st.button("📌 Épingler cette mesure réelle dans le Comparateur Universel", key="ong5_btn_ep"):
-                    m_fen = spec_ap_exp.masque_fenetre
-                    st.session_state["configs_epinglees"][nom_ep_exp.strip() or "Mesure réelle"] = {
-                        "df": df_exp_unifie,
-                        "x": spec_ap_exp.lambda_pixels_nm[m_fen],
-                        "y": spec_ap_exp.adu[m_fen],
-                        "ylab": "Signal mesuré (ADU ou u.a.)",
-                    }
-                    st.success("Mesure épinglée dans l'onglet **2. Comparateur Universel**.")
+                eps_exp_ret = res_act.epsilon_comp if res_act.epsilon_comp is not None else res_act.epsilon_brute
+                ek1, ek2, ek3, ek4 = st.columns(4)
+                with ek1:
+                    with st.container(border=True):
+                        st.metric("Déformation mesurée", f"{formater_ufloat_texte(eps_exp_ret, 1)} µε")
+                with ek2:
+                    with st.container(border=True):
+                        st.metric(
+                            "Glissement Δλ_B",
+                            f"{res_act.delta_lambda_pm:+.1f} pm" if np.isfinite(res_act.delta_lambda_pm) else "NaN",
+                        )
+                with ek3:
+                    with st.container(border=True):
+                        st.metric(
+                            "Qualité d'ajustement R²",
+                            f"{res_act.r2:.4f}" if np.isfinite(res_act.r2) else "NaN",
+                        )
+                with ek4:
+                    with st.container(border=True):
+                        dt_exp_txt = (
+                            f"{formater_ufloat_texte(res_act.delta_T_mes, 2)} °C"
+                            if res_act.delta_T_mes is not None
+                            else "Sans référence T"
+                        )
+                        st.metric("Écart thermique ΔT", dt_exp_txt)
 
                 fig_exp = figure_spectre_experimental_plotly(spec_ap_exp, res_act, spec_avant=spec_av_exp)
                 if fig_exp is not None and PLOTLY_DISPONIBLE:
                     st.plotly_chart(fig_exp, width="stretch")
 
-                st.markdown("#### Paramètres de résultats unifiés (mesure réelle)")
-                st.dataframe(_filtrer_tableau_unifie(df_exp_unifie, key="ong5_filtre_cat"), width="stretch", hide_index=True)
-
-                st.markdown("#### Synthèse comparative des 4 algorithmes sur la mesure importée")
+                st.markdown("#### Comparaison des quatre méthodes de repérage sur le relevé importé")
                 lignes_algos = []
                 for algo, d in res_exp.items():
                     lignes_algos.append(
                         {
-                            "Algorithme": algo,
-                            "λ_B capteur (nm)": formater_ufloat_texte(d.lambda_capteur_nm, 4),
-                            "Δλ_B (pm)": f"{d.delta_lambda_pm:+.2f}" if d.delta_lambda_pm == d.delta_lambda_pm else "NaN",
-                            "ε_brute (µε)": formater_ufloat_texte(d.epsilon_brute, 2),
-                            "ε_comp (µε)": formater_ufloat_texte(d.epsilon_comp, 2) if d.epsilon_comp is not None else "N/A",
-                            "ΔT_mes (°C)": formater_ufloat_texte(d.delta_T_mes, 2) if d.delta_T_mes is not None else "N/A",
-                            "FWHM (nm)": f"{d.fwhm_nm:.4f}" if d.fwhm_nm == d.fwhm_nm else "NaN",
+                            "Méthode": algo,
+                            "Pic capteur (nm)": formater_ufloat_texte(d.lambda_capteur_nm, 4),
+                            "Δλ_B (pm)": f"{d.delta_lambda_pm:+.2f}" if np.isfinite(d.delta_lambda_pm) else "NaN",
+                            "ε brute (µε)": formater_ufloat_texte(d.epsilon_brute, 2),
+                            "ε compensée (µε)": formater_ufloat_texte(d.epsilon_comp, 2) if d.epsilon_comp is not None else "N/A",
+                            "ΔT mesurée (°C)": formater_ufloat_texte(d.delta_T_mes, 2) if d.delta_T_mes is not None else "N/A",
+                            "FWHM (nm)": f"{d.fwhm_nm:.4f}" if np.isfinite(d.fwhm_nm) else "NaN",
                             "R²": f"{d.r2:.4f}",
                             "Statut": d.statut_ajustement,
                         }
                     )
-                df_algos = pd.DataFrame(lignes_algos)
-                st.dataframe(df_algos, width="stretch", hide_index=True)
+                st.dataframe(pd.DataFrame(lignes_algos), width="stretch", hide_index=True)
 
-                ce1, ce2, ce3 = st.columns(3)
-                with ce1:
-                    st.download_button(
-                        "35 paramètres mesure réelle (CSV)",
-                        data=df_exp_unifie.to_csv(index=False, sep=";").encode("utf-8-sig"),
-                        file_name="mesure_reelle_unifiee.csv",
-                        mime="text/csv",
-                        width="stretch",
-                        key="ong5_dl_csv",
+                with st.expander("Options de comparaison, tableau des 35 grandeurs et exports", expanded=False):
+                    c_ref1, c_ref2 = st.columns(2)
+                    with c_ref1:
+                        utiliser_ref_exp = st.checkbox(
+                            "Renseigner une charge ou température connue",
+                            value=False,
+                            key="ong5_use_ref",
+                        )
+                    with c_ref2:
+                        nom_ep_exp = st.text_input(
+                            "Nom de la mesure pour l'onglet 2",
+                            value="Mesure réelle importée",
+                            key="ong5_nom_ep",
+                        )
+                    eps_ref_exp: float | None = None
+                    dt_ref_exp: float | None = None
+                    if utiliser_ref_exp:
+                        cr_a, cr_b = st.columns(2)
+                        with cr_a:
+                            eps_ref_exp = st.number_input(
+                                "Déformation de consigne (µε)",
+                                -70000.0,
+                                70000.0,
+                                1000.0,
+                                25.0,
+                                key="ong5_eps_ref",
+                            )
+                        with cr_b:
+                            dt_ref_exp = st.number_input(
+                                "Écart de température ΔT (°C)",
+                                -50.0,
+                                100.0,
+                                0.0,
+                                0.5,
+                                key="ong5_dt_ref",
+                            )
+
+                    df_exp_unifie = extraire_parametres_unifies_experimental(
+                        spec_ap_exp,
+                        res_act,
+                        cfg,
+                        spec_avant=spec_av_exp,
+                        eps_ref_ue=eps_ref_exp,
+                        delta_t_ref_c=dt_ref_exp,
                     )
-                with ce2:
-                    st.download_button(
-                        "35 paramètres mesure réelle (Markdown)",
-                        data=df_vers_markdown(df_exp_unifie).encode("utf-8"),
-                        file_name="mesure_reelle_unifiee.md",
-                        mime="text/markdown",
+
+                    if st.button("Enregistrer cette mesure pour l'onglet 2", key="ong5_btn_ep"):
+                        m_fen = spec_ap_exp.masque_fenetre
+                        st.session_state["configs_epinglees"][nom_ep_exp.strip() or "Mesure réelle"] = {
+                            "df": df_exp_unifie,
+                            "x": spec_ap_exp.lambda_pixels_nm[m_fen],
+                            "y": spec_ap_exp.adu[m_fen],
+                        }
+                        st.success("Mesure ajoutée dans l'onglet 2.")
+
+                    st.dataframe(
+                        _filtrer_tableau_unifie(df_exp_unifie, key="ong5_filtre_cat"),
                         width="stretch",
-                        key="ong5_dl_md",
+                        hide_index=True,
                     )
-                with ce3:
-                    st.download_button(
-                        "35 paramètres mesure réelle (LaTeX)",
-                        data=df_vers_latex(df_exp_unifie, legende="Résultats unifiés de la mesure réelle").encode("utf-8"),
-                        file_name="mesure_reelle_unifiee.tex",
-                        mime="application/x-tex",
-                        width="stretch",
-                        key="ong5_dl_tex",
-                    )
+
+                    ce1, ce2, ce3 = st.columns(3)
+                    with ce1:
+                        st.download_button(
+                            "Exporter (CSV)",
+                            data=df_exp_unifie.to_csv(index=False, sep=";").encode("utf-8-sig"),
+                            file_name="mesure_reelle_unifiee.csv",
+                            mime="text/csv",
+                            width="stretch",
+                            key="ong5_dl_csv",
+                        )
+                    with ce2:
+                        st.download_button(
+                            "Exporter (Markdown)",
+                            data=df_vers_markdown(df_exp_unifie).encode("utf-8"),
+                            file_name="mesure_reelle_unifiee.md",
+                            mime="text/markdown",
+                            width="stretch",
+                            key="ong5_dl_md",
+                        )
+                    with ce3:
+                        st.download_button(
+                            "Exporter (LaTeX)",
+                            data=df_vers_latex(df_exp_unifie, legende="Résultats de la mesure réelle").encode("utf-8"),
+                            file_name="mesure_reelle_unifiee.tex",
+                            mime="application/x-tex",
+                            width="stretch",
+                            key="ong5_dl_tex",
+                        )
             except ValueError as err:
                 st.error(f"Erreur de lecture du spectre expérimental : {err}")
         else:
             st.info(
-                "Déposez un fichier CSV/TXT ci-dessus ou cliquez sur **Charger l'exemple de mesure courant** "
-                "pour tester la démodulation sur données réelles."
+                "Déposez un fichier CSV/TXT ci-dessus ou cliquez sur Charger un exemple de relevé SR75C-G08."
             )
 
 

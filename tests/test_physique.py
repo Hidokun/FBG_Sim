@@ -580,11 +580,100 @@ def test_smoke_interface_streamlit_apptest() -> None:
     at.slider(key="therm_tc").set_value(35.0).run()
     assert len(at.exception) == 0
     df_tab2 = at.dataframe[1].value
-    ligne_mes = df_tab2[df_tab2["Paramètre"] == "Déformation finale retenue"]
-    val_on = str(ligne_mes["Silice (Référence T active)"].iloc[0])
-    val_off = str(ligne_mes["Silice (Sans référence T)"].iloc[0])
+    ligne_mes = df_tab2[df_tab2["Paramètre"] == "Déformation mesurée"]
+    val_on = str(ligne_mes["Silice (avec référence)"].iloc[0])
+    val_off = str(ligne_mes["Silice (sans référence)"].iloc[0])
     assert val_on != val_off
 
     # Teste le bouton d'exemple expérimental (Onglet 5) et l'épinglage
     at.button(key="ong5_btn_ex").click().run()
     assert len(at.exception) == 0
+
+
+def test_absence_icones_interface_et_demarrage_c1() -> None:
+    """Vérifie sobriété textuelle, absence d'icônes, cas C1-C6b et nouvelles figures."""
+    from streamlit.testing.v1 import AppTest
+
+    from reporting.exports import (
+        figure_comparaison_materiaux_plotly,
+        figure_comparaison_methodes_plotly,
+        figure_derive_thermique_comparative_plotly,
+        tableau_comparaison_methodes,
+    )
+    from reporting.figures_rapport import config_nominale_c1
+
+    icones_interdites = ("↺", "⚠️", "🚨", "📌", "🔬")
+    termes_interdits = ("exacte", "réaliste", "sur l'épreuve")
+    cibles = (
+        RACINE_PKG / "app.py",
+        RACINE_PKG / "reporting" / "exports.py",
+        RACINE_PKG / "reporting" / "figures_rapport.py",
+    )
+    for fichier in cibles:
+        contenu = fichier.read_text(encoding="utf-8")
+        assert "page_icon=" not in contenu, f"page_icon interdit dans {fichier}"
+        assert "icon=" not in contenu, f"icon= interdit dans {fichier}"
+        for ico in icones_interdites:
+            assert ico not in contenu, f"Icône {ico} interdite dans {fichier}"
+        assert not any(ord(ch) >= 0x1F000 for ch in contenu), f"Emoji interdit dans {fichier}"
+        if fichier.name in ("app.py", "exports.py"):
+            bas = contenu.lower()
+            for mot in termes_interdits:
+                assert mot not in bas, f"Terme '{mot}' interdit dans {fichier}"
+            if fichier.name == "app.py":
+                assert "ConfigBanc()" not in contenu
+                assert "Défaut des structures Python" not in contenu
+
+    at = AppTest.from_file(str(RACINE_PKG / "app.py"), default_timeout=30)
+    at.run()
+    assert len(at.exception) == 0
+    assert at.selectbox(key="topo_archi").value == "Coupleur 50/50 en réflexion"
+    assert at.selectbox(key="meca_methode").value == "Flexion 4 points / 2 appuis"
+    assert any("1000.0 µε" in cap.value for cap in at.caption)
+
+    at.selectbox(key="scenario_choisi").select("C3 : transmission à 10 ms (saturation du détecteur)").run()
+    assert len(at.exception) == 0
+    assert at.selectbox(key="topo_archi").value == "Transmission directe"
+
+    at.selectbox(key="scenario_choisi").select("C5 : fibre polymère PMMA au même point de charge").run()
+    assert len(at.exception) == 0
+    assert at.selectbox(key="topo_fibre").value == "Polymère (PMMA)"
+
+    at.selectbox(key="scenario_choisi").select("C6 : échauffement +5 °C sans réseau de référence").run()
+    assert len(at.exception) == 0
+    assert at.toggle(key="therm_ref_on").value is False
+    assert at.slider(key="therm_tc").value == pytest.approx(25.0)
+
+    res_c1 = executer_banc(config_nominale_c1())
+    df_meth = tableau_comparaison_methodes(res_c1)
+    assert len(df_meth) == 4
+    fig_meth = figure_comparaison_methodes_plotly(res_c1)
+    assert fig_meth is not None
+    fig_mat = figure_comparaison_materiaux_plotly(res_c1, res_c1)
+    assert fig_mat is not None
+    fig_thm = figure_derive_thermique_comparative_plotly(
+        np.array([-5.0, 0.0, 5.0]),
+        [1000.0, 1000.0, 996.0],
+        [960.0, 1000.0, 1041.0],
+        [1000.0, 1000.0, 1002.0],
+        [1108.0, 1000.0, 892.0],
+        1000.0,
+        dt_actif=0.0,
+    )
+    assert fig_thm is not None
+
+
+def test_generation_figures_manuscrit_niveaux_de_gris() -> None:
+    """Vérifie la configuration nominale C1 et le rendu PNG/SVG des figures du rapport."""
+    from reporting.figures_rapport import config_nominale_c1, rendre_figure_manuscrit
+
+    cfg_c1 = config_nominale_c1()
+    res_c1 = executer_banc(cfg_c1)
+    assert res_c1.eps_vraie_ue == pytest.approx(1000.0, abs=0.1)
+
+    for cle in ("fig02", "fig08"):
+        png_bytes, svg_bytes = rendre_figure_manuscrit(cle, cfg_c1)
+        assert png_bytes.startswith(b"\x89PNG")
+        assert len(png_bytes) > 1000
+        assert b"<svg" in svg_bytes
+        assert len(svg_bytes) > 1000
