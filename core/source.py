@@ -2,7 +2,7 @@
 
 Génère le spectre super-gaussien d'une diode superluminescente modulé par
 l'ondulation résiduelle Fabry-Pérot de la puce active, avec normalisation
-stricte de puissance optique, dérive temporelle éventuelle et pertes
+de puissance optique, dérive temporelle éventuelle et pertes
 d'injection Fresnel + recouvrement modal optionnelles.
 """
 

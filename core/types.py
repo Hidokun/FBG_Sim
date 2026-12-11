@@ -1,8 +1,7 @@
 """Types contractuels, grilles spectrales et structures de configuration du banc FBG.
 
 Définit l'ensemble des constantes physiques, types littéraux, dataclasses
-figées de configuration (sérialisables en dictionnaire) et dataclasses de
-résultats du simulateur 750–900 nm, ainsi que la fonction ``valider_config``.
+figées de configuration  et dataclasses de résultats du simulateur 750–900 nm, ainsi que la fonction ``valider_config``.
 """
 
 from __future__ import annotations

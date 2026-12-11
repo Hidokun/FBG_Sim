@@ -3,7 +3,6 @@
 Fournit les indices de réfraction ``n(λ)``, indices de groupe ``n_g(λ)``,
 dispersions matériau ``D_mat(λ)`` et constantes mécaniques/photoélastiques
 pour la fibre en silice dopée germanium et la fibre polymère PMMA (POF).
-Utilise ``refractiveindex`` en priorité avec repli analytique automatique
 (Sellmeier Malitson 1965, Sellmeier Sultanova 2009, Cauchy Tsuda 2018).
 """
 

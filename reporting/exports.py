@@ -1,6 +1,6 @@
 """Visualisations interactives, figures d'ingénierie et exports de rapport.
 
-Ce module reste strictement indépendant de Streamlit. Il fournit :
+Ce module est indépendant de Streamlit. Il fournit :
 - Les figures interactives Plotly (avec repli Matplotlib si Plotly manque).
 - Les figures haute résolution Matplotlib (PNG 300 DPI et vectoriel SVG).
 - Le schéma synoptique dynamique Graphviz DOT annoté en dBm.
